@@ -382,34 +382,81 @@ export function StoreCatalog({
                 </div>
               </div>
 
-              {/* Horizontal Scroll Pill Filters on Mobile */}
+              {/* Mobile Filters: Same 3 filters from desktop sidebar (Categories, Price, Availability) */}
               {showMobileFilters && (
-                <div className="flex gap-2 overflow-x-auto hide-scrollbar mb-6 lg:hidden pb-1">
-                  <button
-                    type="button"
-                    onClick={() => setActiveCategory("all")}
-                    className={`flex-shrink-0 px-4 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
-                      activeCategory === "all"
-                        ? "bg-peach-dark text-white border-peach-dark"
-                        : "border-peach-light text-charcoal-light"
-                    }`}
-                  >
-                    All
-                  </button>
-                  {catalogCategories.map((cat) => (
-                    <button
-                      key={cat.slug}
-                      type="button"
-                      onClick={() => setActiveCategory(cat.name)}
-                      className={`flex-shrink-0 px-4 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
-                        activeCategory.toLowerCase() === cat.name.toLowerCase()
-                          ? "bg-peach-dark text-white border-peach-dark"
-                          : "border-peach-light text-charcoal-light"
-                      }`}
-                    >
-                      {cat.name} ({cat.count})
-                    </button>
-                  ))}
+                <div className="lg:hidden mb-6 p-4 rounded-2xl border border-peach-light bg-peach-xlight/50 space-y-4">
+                  {/* Categories */}
+                  <div>
+                    <h3 className="font-semibold text-xs text-charcoal mb-2">
+                      Categories
+                    </h3>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setActiveCategory("all")}
+                        className={`text-xs px-3 py-1.5 rounded-lg transition-colors ${
+                          activeCategory === "all"
+                            ? "bg-peach-dark text-white font-semibold"
+                            : "bg-white border border-peach-light text-charcoal-light hover:bg-peach-xlight hover:text-charcoal"
+                        }`}
+                      >
+                        All Products
+                      </button>
+                      {catalogCategories.map((cat) => (
+                        <button
+                          key={cat.slug}
+                          type="button"
+                          onClick={() => setActiveCategory(cat.name)}
+                          className={`text-xs px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+                            activeCategory.toLowerCase() === cat.name.toLowerCase()
+                              ? "bg-peach-dark text-white font-semibold"
+                              : "bg-white border border-peach-light text-charcoal-light hover:bg-peach-xlight hover:text-charcoal"
+                          }`}
+                        >
+                          <span>{cat.name}</span>
+                          <span className="text-[10px] opacity-60">({cat.count})</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Price Range */}
+                  <div>
+                    <h3 className="font-semibold text-xs text-charcoal mb-2">
+                      Price Range
+                    </h3>
+                    <input
+                      type="range"
+                      min={0}
+                      max={400000}
+                      step={10000}
+                      value={maxPrice}
+                      onChange={(e) => setMaxPrice(Number(e.target.value))}
+                      className="w-full accent-peach-dark"
+                    />
+                    <div className="flex justify-between text-xs text-charcoal-light mt-1">
+                      <span>₦0</span>
+                      <span className="font-semibold text-peach-dark">
+                        Up to ₦{maxPrice.toLocaleString("en-NG")}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Availability */}
+                  <div>
+                    <h3 className="font-semibold text-xs text-charcoal mb-2">
+                      Availability
+                    </h3>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={inStockOnly}
+                        onChange={(e) => setInStockOnly(e.target.checked)}
+                        className="accent-peach-dark rounded"
+                      />
+                      <span className="text-xs text-charcoal-light">In Stock Only</span>
+                    </label>
+                  </div>
                 </div>
               )}
 
@@ -518,9 +565,13 @@ export function StoreCatalog({
                     <StoreProductCard key={p.id} product={p} />
                   ))}
                 </div>
-              ) : (
-                <p className="text-sm text-charcoal-light">No recent sales yet.</p>
-              )}
+              ) : initialProducts.length > 0 ? (
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
+                  {initialProducts.slice(0, 4).map((p) => (
+                    <StoreProductCard key={p.id} product={p} />
+                  ))}
+                </div>
+              ) : null}
             </div>
           </section>
 

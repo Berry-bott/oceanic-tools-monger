@@ -617,10 +617,15 @@ storeRouter.get("/collections", async (request, response) => {
     };
   };
   const trendingById = new Map(stockedTrendingRows.map((product) => [product.id, product]));
-  const trending = trendingProductIds
+  const trendingProductsList = trendingProductIds
     .map((productId) => trendingById.get(productId))
-    .filter((product): product is NonNullable<typeof product> => Boolean(product))
-    .map(toStoreProduct);
+    .filter((product): product is NonNullable<typeof product> => Boolean(product));
+
+  const finalTrendingRows = trendingProductsList.length > 0
+    ? trendingProductsList
+    : stockedNewArrivalRows.slice(0, 4);
+
+  const trending = finalTrendingRows.map(toStoreProduct);
 
   response.set("Cache-Control", "no-store, no-cache, must-revalidate");
   response.json({ data: { trending, newArrivals: stockedNewArrivalRows.map(toStoreProduct) } });

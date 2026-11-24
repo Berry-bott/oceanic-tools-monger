@@ -12,6 +12,20 @@ export function HeroCarousel({ products = [] }: HeroCarouselProps) {
   const [current, setCurrent] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [isFading, setIsFading] = useState(false);
+  const [touchStart, setTouchStart] = useState<number | null>(null);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    setTouchStart(e.targetTouches[0].clientX);
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchStart === null) return;
+    const touchEnd = e.changedTouches[0].clientX;
+    const diff = touchStart - touchEnd;
+    if (diff > 45) nextSlide();
+    if (diff < -45) prevSlide();
+    setTouchStart(null);
+  };
 
   const goToSlide = useCallback((index: number) => {
     setIsFading(true);
@@ -68,6 +82,8 @@ export function HeroCarousel({ products = [] }: HeroCarouselProps) {
       className="relative h-[480px] w-full overflow-hidden bg-peach-xlight select-none sm:h-[580px]"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
     >
       {/* Background Image */}
       <div
@@ -83,12 +99,12 @@ export function HeroCarousel({ products = [] }: HeroCarouselProps) {
             e.currentTarget.src = "/workshop-drill.jpg";
           }}
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/35 to-black/20" />
+        <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/45 to-black/20" />
       </div>
 
       {/* Hero Content */}
       <div
-        className={`relative z-10 max-w-7xl mx-auto px-10 min-[380px]:px-11 sm:px-6 flex items-center h-full transition-opacity duration-300 ${
+        className={`relative z-10 max-w-7xl mx-auto px-5 min-[380px]:px-6 sm:px-6 flex items-center h-full transition-opacity duration-300 ${
           isFading ? "opacity-0" : "opacity-100"
         }`}
       >

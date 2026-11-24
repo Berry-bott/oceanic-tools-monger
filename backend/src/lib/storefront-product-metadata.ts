@@ -73,7 +73,7 @@ export async function getStorefrontTrendingProductIds(businessId: string) {
   addTotals(recentReturns, recentUnits, -1);
 
   return [...recentUnits.entries()]
-    .filter(([, units]) => units >= 3)
+    .filter(([, units]) => units > 0)
     .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
     .slice(0, 8)
     .map(([productId]) => productId);
