@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useStoreCart } from "@/stores/store-cart.store";
 import { useToastStore } from "@/stores/toast.store";
+import { getOptimizedImageUrl } from "@/lib/image-utils";
 import type { StoreProduct } from "@/data/tools-catalog";
 
 interface StoreProductCardProps {
@@ -39,6 +40,7 @@ function StarRating({ rating }: { rating: number }) {
 export function StoreProductCard({ product, showQuickView = true }: StoreProductCardProps) {
   const { addItem } = useStoreCart();
   const [isWishlisted, setIsWishlisted] = useState(false);
+  const [isImageLoaded, setIsImageLoaded] = useState(false);
 
   const discountPercent =
     product.originalPrice && product.originalPrice > product.price
@@ -74,28 +76,47 @@ export function StoreProductCard({ product, showQuickView = true }: StoreProduct
   };
 
   const detailUrl = `/product/${product.slug || product.sku}`;
+  const primaryImageUrl = getOptimizedImageUrl(product.images[0], { width: 500, height: 500, crop: "limit" });
+  const secondaryImageUrl = product.images[1]
+    ? getOptimizedImageUrl(product.images[1], { width: 500, height: 500, crop: "limit" })
+    : null;
 
   return (
-    <div className="product-card group relative bg-white rounded-2xl overflow-hidden border border-peach-light/60 hover:border-peach/40 shadow-sm">
-      <div className="relative overflow-hidden bg-peach-xlight aspect-[4/4.1]">
-        <Link href={detailUrl}>
-          {product.images[0] ? (
+    <div className="product-card group relative bg-white rounded-2xl overflow-hidden border border-peach-light/60 hover:border-peach/40 shadow-sm transition-all duration-300">
+      <div className="relative overflow-hidden bg-peach-xlight aspect-[4/4.1] w-full">
+        <Link href={detailUrl} className="block w-full h-full">
+          {/* Skeleton Shimmer Loader (Prevents CLS) */}
+          {!isImageLoaded && product.images[0] && (
+            <div
+              className="absolute inset-0 bg-gradient-to-r from-peach-xlight via-peach-light/30 to-peach-xlight animate-pulse z-0"
+              aria-hidden="true"
+            />
+          )}
+
+          {primaryImageUrl ? (
             <img
-              src={product.images[0]}
+              src={primaryImageUrl}
               alt={product.name}
-              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+              className={`w-full h-full object-cover transition-all duration-500 group-hover:scale-105 ${
+                isImageLoaded ? "opacity-100" : "opacity-0"
+              }`}
               loading="lazy"
+              decoding="async"
+              onLoad={() => setIsImageLoaded(true)}
+              onError={() => setIsImageLoaded(true)}
             />
           ) : (
             <div aria-hidden="true" className="grid h-full w-full place-items-center bg-peach-xlight text-sm text-charcoal-light">
               No image available
             </div>
           )}
-          {product.images[1] && (
+          {secondaryImageUrl && (
             <img
-              src={product.images[1]}
+              src={secondaryImageUrl}
               alt={`${product.name} alternate`}
-              className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 transition-opacity duration-500"
+              className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"
+              loading="lazy"
+              decoding="async"
               onError={(e) => {
                 e.currentTarget.style.display = "none";
               }}

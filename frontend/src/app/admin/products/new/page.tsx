@@ -416,9 +416,11 @@ export default function NewProductPage() {
             <div className="flex items-start gap-3">
               <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#edf5ef] text-brand"><AdminUiIcon name="image" size={19} /></span>
               <div>
-                <h2 id="website-visibility-heading" className="m-0 text-base font-semibold text-ink">Website visibility</h2>
+                <h2 id="website-visibility-heading" className="m-0 text-base font-semibold text-ink">Website visibility (Online Storefront)</h2>
                 <p className="mb-0 mt-1 text-sm text-muted">
-                  {publishOnSave ? "Published after saving. Switch off to keep this product as a draft." : "Saved as a draft and hidden from customers. Switch on to publish after saving."}
+                  {publishOnSave
+                    ? "Published to online store and visible to website customers."
+                    : "Hidden from online store (In-store counter sales & POS only)."}
                   {" "}Photos are optional and can be added later.
                 </p>
               </div>
@@ -427,7 +429,7 @@ export default function NewProductPage() {
               type="button"
               role="switch"
               aria-checked={publishOnSave}
-              aria-label="Publish product after saving"
+              aria-label="Show product on online storefront"
               disabled={saving}
               onClick={() => setPublishOnSave((current) => !current)}
               className={`inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full p-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-60 ${publishOnSave ? "bg-brand" : "bg-[#cbd5ce]"}`}

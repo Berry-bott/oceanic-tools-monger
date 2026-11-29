@@ -676,8 +676,8 @@ productsRouter.post("/", requireStaffAccess("SENIOR_STAFF"), async (request, res
         sellingPrice: new Prisma.Decimal(data.sellingPrice),
         originalPrice: data.originalPrice == null ? null : new Prisma.Decimal(data.originalPrice),
         reorderLevel: new Prisma.Decimal(data.reorderLevel),
-        state: data.publishOnSave ? ProductState.ACTIVE : ProductState.DRAFT,
-        isPublished: data.publishOnSave,
+        state: ProductState.ACTIVE,
+        isPublished: Boolean(data.publishOnSave),
         ...(primaryAsset ? { imageUrl: primaryAsset.secureUrl, imagePublicId: primaryAsset.publicId } : {}),
       },
     });

@@ -7,6 +7,7 @@ import { Product3DViewer } from "./product-3d-viewer";
 import { StoreProductCard } from "./store-product-card";
 import { useStoreCart } from "@/stores/store-cart.store";
 import { useToastStore } from "@/stores/toast.store";
+import { getOptimizedImageUrl } from "@/lib/image-utils";
 import type { StoreProduct } from "@/data/tools-catalog";
 import { fetchStoreStock, getCustomerAccount, loginStoreCustomer, registerStoreCustomer, submitProductReview, type CustomerAccount } from "@/services/store/store.service";
 
@@ -251,9 +252,11 @@ export function ProductDetailClient({
                 <div className="aspect-square rounded-2xl overflow-hidden bg-peach-xlight flex items-center justify-center p-4 sm:p-6 border border-peach-light">
                   {product.images.length ? (
                     <img
-                      src={product.images[activePhotoIdx] || product.images[0]}
+                      src={getOptimizedImageUrl(product.images[activePhotoIdx] || product.images[0], { width: 1000, height: 1000, crop: "limit" })}
                       alt={product.name}
                       className="w-full h-full object-contain"
+                      loading="eager"
+                      decoding="async"
                     />
                   ) : <p className="text-sm text-charcoal-light">No product photo available.</p>}
                 </div>
@@ -264,16 +267,18 @@ export function ProductDetailClient({
                         key={idx}
                         type="button"
                         onClick={() => setActivePhotoIdx(idx)}
-                        className={`w-16 h-16 rounded-xl overflow-hidden border-2 transition-all p-1 bg-white ${
+                        className={`w-16 h-16 rounded-xl overflow-hidden border-2 transition-all p-1 bg-white cursor-pointer ${
                           activePhotoIdx === idx
                             ? "border-peach-dark"
                             : "border-transparent opacity-60 hover:opacity-100"
                         }`}
                       >
                         <img
-                          src={img}
+                          src={getOptimizedImageUrl(img, { width: 160, height: 160, crop: "fill" })}
                           alt=""
                           className="w-full h-full object-contain"
+                          loading="lazy"
+                          decoding="async"
                         />
                       </button>
                     ))}

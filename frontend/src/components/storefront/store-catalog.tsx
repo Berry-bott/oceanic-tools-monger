@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { HeroCarousel } from "./hero-carousel";
 import { StoreProductCard } from "./store-product-card";
@@ -117,6 +117,19 @@ function normalizeCategory(value: string) {
   return category.replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 }
 
+function getPageNumbers(current: number, total: number): (number | "...")[] {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  if (current <= 4) {
+    return [1, 2, 3, 4, 5, "...", total];
+  }
+  if (current >= total - 3) {
+    return [1, "...", total - 4, total - 3, total - 2, total - 1, total];
+  }
+  return [1, "...", current - 1, current, current + 1, "...", total];
+}
+
 export function StoreCatalog({
   initialProducts = [],
   categories,
@@ -223,6 +236,30 @@ export function StoreCatalog({
 
     return result;
   }, [products, activeCategory, selectedBadge, searchFilter, inStockOnly, maxPrice, sortOption]);
+
+  const PRODUCTS_PER_PAGE = 24;
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const catalogGridRef = useRef<HTMLDivElement>(null);
+
+  // Reset to first page whenever any filter or sorting option changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeCategory, selectedBadge, searchFilter, inStockOnly, maxPrice, sortOption]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / PRODUCTS_PER_PAGE));
+  const validPage = Math.min(currentPage, totalPages);
+
+  const paginatedProducts = useMemo(() => {
+    const start = (validPage - 1) * PRODUCTS_PER_PAGE;
+    return filteredProducts.slice(start, start + PRODUCTS_PER_PAGE);
+  }, [filteredProducts, validPage]);
+
+  const handlePageChange = (page: number) => {
+    setCurrentPage(page);
+    if (catalogGridRef.current) {
+      catalogGridRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   const isFiltering = catalogView || activeCategory !== "all" || Boolean(selectedBadge) || Boolean(searchFilter);
 
@@ -461,27 +498,100 @@ export function StoreCatalog({
               )}
 
               {/* Empty state or Product grid */}
-              {filteredProducts.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-24 text-center">
-                  <div className="w-20 h-20 rounded-full bg-peach-xlight flex items-center justify-center mb-4">
-                    <svg className="w-10 h-10 text-peach" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z" />
-                    </svg>
+              <div ref={catalogGridRef} className="scroll-mt-24">
+                {filteredProducts.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-24 text-center">
+                    <div className="w-20 h-20 rounded-full bg-peach-xlight flex items-center justify-center mb-4">
+                      <svg className="w-10 h-10 text-peach" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z" />
+                      </svg>
+                    </div>
+                    <h3 className="font-display text-xl font-bold text-charcoal mb-2">
+                      No products found
+                    </h3>
+                    <p className="text-sm text-charcoal-light">
+                      Try adjusting your filters or search terms.
+                    </p>
                   </div>
-                  <h3 className="font-display text-xl font-bold text-charcoal mb-2">
-                    No products found
-                  </h3>
-                  <p className="text-sm text-charcoal-light">
-                    Try adjusting your filters or search terms.
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
-                  {filteredProducts.map((p) => (
-                    <StoreProductCard key={p.id} product={p} />
-                  ))}
-                </div>
-              )}
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
+                      {paginatedProducts.map((p) => (
+                        <StoreProductCard key={p.id} product={p} />
+                      ))}
+                    </div>
+
+                    {/* Pagination Controls */}
+                    {totalPages > 1 && (
+                      <div className="mt-10 pt-6 border-t border-peach-light/70 flex flex-col sm:flex-row items-center justify-between gap-4">
+                        <p className="text-xs text-charcoal-light font-medium order-2 sm:order-1">
+                          Showing{" "}
+                          <span className="font-bold text-charcoal">
+                            {(validPage - 1) * PRODUCTS_PER_PAGE + 1}
+                          </span>
+                          {" – "}
+                          <span className="font-bold text-charcoal">
+                            {Math.min(validPage * PRODUCTS_PER_PAGE, filteredProducts.length)}
+                          </span>{" "}
+                          of <span className="font-bold text-charcoal">{filteredProducts.length}</span> equipment
+                        </p>
+
+                        <div className="flex items-center gap-1.5 order-1 sm:order-2">
+                          {/* Previous Button */}
+                          <button
+                            type="button"
+                            onClick={() => handlePageChange(validPage - 1)}
+                            disabled={validPage === 1}
+                            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-bold rounded-xl border border-peach-light/80 bg-white text-charcoal hover:bg-peach-xlight hover:text-peach-dark disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                            aria-label="Previous page"
+                          >
+                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
+                            </svg>
+                            <span className="hidden sm:inline">Prev</span>
+                          </button>
+
+                          {/* Page Number Pills */}
+                          {getPageNumbers(validPage, totalPages).map((p, idx) =>
+                            p === "..." ? (
+                              <span key={`ellipsis-${idx}`} className="px-1.5 text-xs text-charcoal-light font-bold select-none">
+                                …
+                              </span>
+                            ) : (
+                              <button
+                                key={`page-${p}`}
+                                type="button"
+                                onClick={() => handlePageChange(Number(p))}
+                                className={`min-w-9 h-9 px-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
+                                  validPage === p
+                                    ? "bg-peach-dark text-white shadow-xs"
+                                    : "border border-peach-light/80 bg-white text-charcoal hover:bg-peach-xlight hover:text-peach-dark"
+                                }`}
+                              >
+                                {p}
+                              </button>
+                            )
+                          )}
+
+                          {/* Next Button */}
+                          <button
+                            type="button"
+                            onClick={() => handlePageChange(validPage + 1)}
+                            disabled={validPage === totalPages}
+                            className="inline-flex items-center gap-1 px-3 py-2 text-xs font-bold rounded-xl border border-peach-light/80 bg-white text-charcoal hover:bg-peach-xlight hover:text-peach-dark disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                            aria-label="Next page"
+                          >
+                            <span className="hidden sm:inline">Next</span>
+                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>

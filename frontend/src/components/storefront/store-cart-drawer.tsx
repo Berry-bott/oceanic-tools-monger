@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useStoreCart } from "@/stores/store-cart.store";
 import { useStoreCartStock } from "@/hooks/use-store-cart-stock";
+import { getOptimizedImageUrl } from "@/lib/image-utils";
 
 const FREE_SHIPPING_THRESHOLD = 100000;
 
@@ -139,9 +140,11 @@ export function StoreCartDrawer({ storeSlug }: StoreCartDrawerProps = {}) {
                 <div className="w-16 h-16 rounded-2xl bg-peach-xlight flex-shrink-0 overflow-hidden border border-peach-light p-1.5 flex items-center justify-center">
                   {item.imageUrl ? (
                     <img
-                      src={item.imageUrl}
+                      src={getOptimizedImageUrl(item.imageUrl, { width: 120, height: 120, crop: "fill" })}
                       alt={item.name}
                       className="w-full h-full object-contain"
+                      loading="lazy"
+                      decoding="async"
                       onError={(e) => {
                         e.currentTarget.src = "/workshop-drill.jpg";
                       }}
