@@ -6,8 +6,15 @@ import Link from "next/link";
 import { verifyStorePayment, type StoreOrderDetails, type VerifyPaymentResult } from "@/services/store/store.service";
 import { StoreHeader } from "@/components/storefront/store-header";
 import { StoreFooter } from "@/components/storefront/store-footer";
+import { ProductReviewModal } from "@/components/storefront/product-review-modal";
 
-function OrderSummary({ order }: { order: StoreOrderDetails }) {
+function OrderSummary({
+  order,
+  onOpenReview,
+}: {
+  order: StoreOrderDetails;
+  onOpenReview?: (product: { id: string; name: string; sku: string; imageUrl?: string }) => void;
+}) {
   const money = (value: number | string) =>
     new Intl.NumberFormat("en-NG", {
       style: "currency",
@@ -26,6 +33,22 @@ function OrderSummary({ order }: { order: StoreOrderDetails }) {
               <p className="mt-0.5 text-charcoal-light">
                 Qty {Number(line.quantity).toLocaleString()} × {money(line.unitPrice)}
               </p>
+              {line.productId && onOpenReview && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenReview({
+                      id: line.productId!,
+                      name: line.productName,
+                      sku: line.sku,
+                      imageUrl: line.imageUrl || undefined,
+                    })
+                  }
+                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-peach-dark hover:underline cursor-pointer"
+                >
+                  <span className="text-amber-500">★</span> Rate & Review
+                </button>
+              )}
             </div>
             <p className="font-medium text-charcoal">{money(line.lineTotal)}</p>
           </div>
@@ -58,6 +81,7 @@ function ConfirmationContent() {
 
   const [verification, setVerification] = useState<VerifyPaymentResult | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [selectedReviewProduct, setSelectedReviewProduct] = useState<{ id: string; name: string; sku: string; imageUrl?: string } | null>(null);
   const isLoading = Boolean(reference) && !verification && !errorMessage;
 
   useEffect(() => {
@@ -178,7 +202,55 @@ function ConfirmationContent() {
                 </div>
               </div>
 
-              {verification.order && <OrderSummary order={verification.order} />}
+              {verification.order && (
+                <OrderSummary
+                  order={verification.order}
+                  onOpenReview={setSelectedReviewProduct}
+                />
+              )}
+
+              {/* Rate Your Purchase Prompt */}
+              {verification.order && verification.order.lines.length > 0 && (
+                <div className="rounded-2xl border border-peach-light bg-peach-xlight/60 p-5 text-left space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="font-bold text-charcoal text-sm">Rate Your Equipment</h3>
+                      <p className="text-xs text-charcoal-light">As a verified buyer, your feedback helps fellow craftsmen make the right choice.</p>
+                    </div>
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0">
+                      ✓ Verified Buyer
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-peach-light/70 pt-1">
+                    {verification.order.lines.map((line) => (
+                      <div key={line.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-bold text-charcoal truncate">{line.productName}</p>
+                          <p className="text-[11px] font-mono text-charcoal-light">{line.sku}</p>
+                        </div>
+                        {line.productId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedReviewProduct({
+                                id: line.productId!,
+                                name: line.productName,
+                                sku: line.sku,
+                                imageUrl: line.imageUrl || undefined,
+                              })
+                            }
+                            className="px-3.5 py-1.5 bg-charcoal hover:bg-peach-dark text-white text-xs font-bold rounded-xl transition-all shadow-2xs shrink-0 cursor-pointer flex items-center gap-1.5"
+                          >
+                            <span className="text-amber-400">★</span> Rate &amp; Review
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <p className="text-xs text-charcoal-light leading-relaxed">
                 An order summary has been queued for the email you provided. You can check the latest order status any time with your order number and checkout email.
               </p>
@@ -246,6 +318,14 @@ function ConfirmationContent() {
             </div>
           )}
         </div>
+
+        {selectedReviewProduct && (
+          <ProductReviewModal
+            isOpen={Boolean(selectedReviewProduct)}
+            onClose={() => setSelectedReviewProduct(null)}
+            product={selectedReviewProduct}
+          />
+        )}
       </main>
 
       <StoreFooter />

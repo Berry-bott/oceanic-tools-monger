@@ -245,28 +245,16 @@ customerAccountRouter.post("/reset-password", async (request, response) => {
 
 customerAccountRouter.use(requireCustomerAuth);
 
-customerAccountRouter.post("/products/:productId/reviews", async (request, response) => {
-  const parsed = z.object({
-    rating: z.coerce.number().int().min(1).max(5),
-    comment: z.string().trim().max(2000).optional(),
-  }).safeParse(request.body);
-  if (!parsed.success) throw new ApiError(400, "Choose a rating from 1 to 5 and keep your review under 2,000 characters.", "INVALID_PRODUCT_REVIEW", parsed.error.issues);
-  const auth = response.locals.customerAuth as CustomerAuthContext;
-  const product = await prisma.product.findFirst({
-    where: { id: request.params.productId as string, businessId: auth.businessId, state: "ACTIVE", isPublished: true },
-    select: { id: true },
-  });
-  if (!product) throw new ApiError(404, "Product not found.", "PRODUCT_NOT_FOUND");
-
+async function checkCustomerPurchaseEligibility(businessId: string, customerId: string, customerEmail: string, productId: string) {
   const sales = await prisma.sale.findMany({
     where: {
-      businessId: auth.businessId,
-      customerId: auth.customerId,
+      businessId,
+      customerId,
       status: { in: ["COMPLETED", "PARTIALLY_RETURNED"] },
-      lines: { some: { productId: product.id } },
+      lines: { some: { productId } },
     },
     include: {
-      lines: { where: { productId: product.id }, include: { returns: { select: { quantity: true } } } },
+      lines: { where: { productId }, include: { returns: { select: { quantity: true } } } },
       payments: { where: { payment: { status: "SUCCEEDED" } }, select: { amount: true } },
       returns: { select: { total: true } },
     },
@@ -280,15 +268,17 @@ customerAccountRouter.post("/products/:productId/reviews", async (request, respo
     return hasUnreturnedProduct && paid >= Number(sale.total) - credited;
   });
 
-  const onlineOrders = hasPaidPosPurchase ? [] : await prisma.onlineOrder.findMany({
+  if (hasPaidPosPurchase) return true;
+
+  const onlineOrders = await prisma.onlineOrder.findMany({
     where: {
-      businessId: auth.businessId,
+      businessId,
       OR: [
-        { customerId: auth.customerId },
-        { customerEmail: { equals: auth.email, mode: "insensitive" } },
+        { customerId },
+        { customerEmail: { equals: customerEmail, mode: "insensitive" } },
       ],
-      status: { in: ["DELIVERED", "COLLECTED"] },
-      lines: { some: { productId: product.id } },
+      status: { in: ["PAID", "PROCESSING", "READY_FOR_COLLECTION", "DISPATCHED", "DELIVERED", "COLLECTED"] },
+      lines: { some: { productId } },
       payments: { some: { status: "SUCCEEDED" } },
     },
     select: {
@@ -296,10 +286,53 @@ customerAccountRouter.post("/products/:productId/reviews", async (request, respo
       payments: { where: { status: "SUCCEEDED" }, select: { amount: true } },
     },
   });
-  const hasFulfilledOnlinePurchase = onlineOrders.some((order) =>
+
+  return onlineOrders.some((order) =>
     order.payments.reduce((sum, payment) => sum + Number(payment.amount), 0) >= Number(order.total),
   );
-  if (!hasPaidPosPurchase && !hasFulfilledOnlinePurchase) {
+}
+
+customerAccountRouter.get("/products/:productId/review-eligibility", async (request, response) => {
+  const auth = response.locals.customerAuth as CustomerAuthContext;
+  const product = await prisma.product.findFirst({
+    where: { id: request.params.productId as string, businessId: auth.businessId, state: "ACTIVE" },
+    select: { id: true, name: true },
+  });
+  if (!product) throw new ApiError(404, "Product not found.", "PRODUCT_NOT_FOUND");
+
+  const [hasPurchased, existingReview] = await Promise.all([
+    checkCustomerPurchaseEligibility(auth.businessId, auth.customerId, auth.email, product.id),
+    prisma.productReview.findUnique({
+      where: { productId_customerId: { productId: product.id, customerId: auth.customerId } },
+      select: { rating: true, comment: true, createdAt: true, updatedAt: true },
+    }),
+  ]);
+
+  response.json({
+    data: {
+      canReview: hasPurchased,
+      hasPurchased,
+      existingReview: existingReview || null,
+      email: auth.email,
+    },
+  });
+});
+
+customerAccountRouter.post("/products/:productId/reviews", async (request, response) => {
+  const parsed = z.object({
+    rating: z.coerce.number().int().min(1).max(5),
+    comment: z.string().trim().max(2000).optional(),
+  }).safeParse(request.body);
+  if (!parsed.success) throw new ApiError(400, "Choose a rating from 1 to 5 and keep your review under 2,000 characters.", "INVALID_PRODUCT_REVIEW", parsed.error.issues);
+  const auth = response.locals.customerAuth as CustomerAuthContext;
+  const product = await prisma.product.findFirst({
+    where: { id: request.params.productId as string, businessId: auth.businessId, state: "ACTIVE", isPublished: true },
+    select: { id: true },
+  });
+  if (!product) throw new ApiError(404, "Product not found.", "PRODUCT_NOT_FOUND");
+
+  const hasPurchased = await checkCustomerPurchaseEligibility(auth.businessId, auth.customerId, auth.email, product.id);
+  if (!hasPurchased) {
     throw new ApiError(403, "Only verified customers who completed a paid purchase of this product can review it.", "PRODUCT_PURCHASE_REQUIRED");
   }
 
@@ -325,6 +358,120 @@ customerAccountRouter.get("/me", async (_request, response) => {
     select: { id: true, name: true, email: true, phone: true, address: true, avatarUrl: true, type: true, createdAt: true },
   });
   response.json({ data: { customerId: auth.customerId, email: auth.email, customer } });
+});
+
+customerAccountRouter.get("/wishlist", async (_request, response) => {
+  const auth = response.locals.customerAuth as CustomerAuthContext;
+  const items = await prisma.customerWishlistItem.findMany({
+    where: { customerId: auth.customerId, businessId: auth.businessId },
+    include: {
+      product: {
+        include: {
+          balances: { where: { branch: { businessId: auth.businessId } }, select: { onHand: true, reserved: true } },
+          productImages: {
+            where: { mediaAsset: { status: "ACTIVE", secureUrl: { not: null } } },
+            orderBy: [{ isPrimary: "desc" }, { view: "asc" }, { position: "asc" }],
+            include: { mediaAsset: { select: { id: true, secureUrl: true, originalFilename: true, mimeType: true } } },
+          },
+          specifications: { orderBy: { position: "asc" } },
+        },
+      },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  const formattedItems = items.map((item) => {
+    const p = item.product;
+    const available = p.balances.reduce((sum, b) => sum + Math.max(0, Number(b.onHand) - Number(b.reserved)), 0);
+    const images = p.productImages.map((img) => img.mediaAsset.secureUrl).filter(Boolean) as string[];
+    if (images.length === 0 && p.imageUrl) images.push(p.imageUrl);
+
+    const specifications: Record<string, string> = {};
+    for (const spec of p.specifications) {
+      specifications[spec.name] = spec.value;
+    }
+
+    return {
+      id: item.id,
+      productId: p.id,
+      createdAt: item.createdAt,
+      product: {
+        id: p.id,
+        name: p.name,
+        sku: p.sku,
+        category: p.category,
+        subcategory: p.subcategory,
+        description: p.description,
+        unit: p.unit,
+        price: Number(p.sellingPrice),
+        sellingPrice: Number(p.sellingPrice),
+        originalPrice: p.originalPrice ? Number(p.originalPrice) : null,
+        stockCount: available,
+        inStock: available > 0,
+        brand: p.brand,
+        model: p.model,
+        images,
+        imageUrl: images[0] || null,
+        specifications,
+        rating: 5,
+        reviewCount: 0,
+      },
+    };
+  });
+
+  response.json({ data: formattedItems });
+});
+
+customerAccountRouter.get("/wishlist/ids", async (_request, response) => {
+  const auth = response.locals.customerAuth as CustomerAuthContext;
+  const items = await prisma.customerWishlistItem.findMany({
+    where: { customerId: auth.customerId, businessId: auth.businessId },
+    select: { productId: true },
+  });
+  response.json({
+    data: {
+      productIds: items.map((i) => i.productId),
+      count: items.length,
+    },
+  });
+});
+
+customerAccountRouter.post("/wishlist/:productId", async (request, response) => {
+  const auth = response.locals.customerAuth as CustomerAuthContext;
+  const product = await prisma.product.findFirst({
+    where: { id: request.params.productId as string, businessId: auth.businessId, state: "ACTIVE" },
+    select: { id: true },
+  });
+  if (!product) throw new ApiError(404, "Product not found.", "PRODUCT_NOT_FOUND");
+
+  await prisma.customerWishlistItem.upsert({
+    where: { customerId_productId: { customerId: auth.customerId, productId: product.id } },
+    create: {
+      businessId: auth.businessId,
+      customerId: auth.customerId,
+      productId: product.id,
+    },
+    update: {},
+  });
+
+  const count = await prisma.customerWishlistItem.count({
+    where: { customerId: auth.customerId, businessId: auth.businessId },
+  });
+
+  response.status(201).json({ data: { success: true, isWishlisted: true, count } });
+});
+
+customerAccountRouter.delete("/wishlist/:productId", async (request, response) => {
+  const auth = response.locals.customerAuth as CustomerAuthContext;
+  await prisma.customerWishlistItem.deleteMany({
+    where: { customerId: auth.customerId, productId: request.params.productId as string, businessId: auth.businessId },
+  });
+
+  const count = await prisma.customerWishlistItem.count({
+    where: { customerId: auth.customerId, businessId: auth.businessId },
+  });
+
+  response.json({ data: { success: true, isWishlisted: false, count } });
 });
 
 customerAccountRouter.put("/profile", async (request, response) => {

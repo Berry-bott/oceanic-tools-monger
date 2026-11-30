@@ -214,29 +214,8 @@ export default function CheckoutPage() {
                 </div>
 
                 <div className="space-y-4 text-xs">
-                  {/* Account Status / Login Prompt */}
-                  {customer ? (
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 sm:p-4 flex items-center justify-between gap-3 text-xs text-emerald-800">
-                      <div className="flex items-center gap-2.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-                        <div>
-                          <p className="font-semibold text-emerald-900">
-                            Signed in as {customer.firstName || customer.name || customer.email}
-                          </p>
-                          <p className="text-[11px] text-emerald-700">
-                            This purchase will be automatically saved to your order history and receipt vault.
-                          </p>
-                        </div>
-                      </div>
-                      <Link
-                        href="/account"
-                        target="_blank"
-                        className="text-emerald-700 font-bold hover:underline shrink-0 text-[11px]"
-                      >
-                        Account
-                      </Link>
-                    </div>
-                  ) : (
+                  {/* Login Prompt for Guests */}
+                  {!customer && (
                     <div className="bg-peach-xlight/80 border border-peach-light rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2 text-xs text-charcoal">
                       <div className="flex items-center gap-2">
                         <svg className="w-4 h-4 text-peach-dark shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">

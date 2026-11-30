@@ -14,6 +14,7 @@ import { consumeReservedLots, releaseReservedLots, reserveFefoLots } from "../li
 import { requireAuth, requireRoles, requireStaffAccess, type AuthContext } from "../middleware/auth.js";
 import { requireCustomerAuth, type CustomerAuthContext } from "../middleware/customer-auth.js";
 import { sendEmail } from "../lib/mailer.js";
+import { sendEquipmentDigestEmail } from "../lib/newsletter-service.js";
 
 export const storeRouter = Router();
 export const paystackWebhookRouter = Router();
@@ -226,7 +227,27 @@ async function getPublicOnlineOrderDetails(orderId: string) {
       createdAt: true,
       updatedAt: true,
       branch: { select: { name: true, address: true } },
-      lines: { select: { id: true, productName: true, sku: true, quantity: true, unitPrice: true, lineTotal: true } },
+      lines: {
+        select: {
+          id: true,
+          productId: true,
+          productName: true,
+          sku: true,
+          quantity: true,
+          unitPrice: true,
+          lineTotal: true,
+          product: {
+            select: {
+              imageUrl: true,
+              productImages: {
+                take: 1,
+                orderBy: { position: "asc" },
+                select: { mediaAsset: { select: { secureUrl: true } } },
+              },
+            },
+          },
+        },
+      },
       payments: { select: { method: true, status: true, amount: true, reference: true, paidAt: true } },
       business: { select: { currency: true } },
     },
@@ -240,7 +261,11 @@ function trackedOrderData(order: Awaited<ReturnType<typeof getPublicOnlineOrderD
     ...order,
     branch: order.branch,
     lines: order.lines.map((line) => ({
-      ...line,
+      id: line.id,
+      productId: line.productId,
+      productName: line.productName,
+      sku: line.sku,
+      imageUrl: line.product?.imageUrl || line.product?.productImages?.[0]?.mediaAsset?.secureUrl || null,
       quantity: line.quantity.toString(),
       unitPrice: line.unitPrice.toString(),
       lineTotal: line.lineTotal.toString(),
@@ -501,20 +526,43 @@ storeRouter.get("/categories", async (request, response) => {
 
     const lower = rawCategory.toLowerCase();
     let displayName = rawCategory;
-    if (lower === "power tools" || lower === "power tool") {
+    if (lower.includes("power tool")) {
       displayName = "Power Tools";
-    } else if (lower === "nail" || lower === "nails" || lower === "fasteners & nails") {
-      displayName = "Fasteners & Nails";
-    } else if (lower === "safety & boots" || lower === "safety" || lower === "boots") {
-      displayName = "Safety & Boots";
-    } else if (lower === "saw & cutting tools" || lower === "saw tools" || lower === "sawing") {
-      displayName = "Saw & Cutting Tools";
-    } else if (lower === "hand tools" || lower === "hand tool") {
+    } else if (lower.includes("hand tool")) {
       displayName = "Hand Tools";
-    } else if (lower === "welding & equipment" || lower === "welding") {
+    } else if (lower.includes("safety") || lower.includes("ppe") || lower.includes("boots")) {
+      displayName = "Safety & Boots";
+    } else if (lower.includes("nail") || lower.includes("fastener") || lower.includes("hardware")) {
+      displayName = "Fasteners & Nails";
+    } else if (lower.includes("saw") || lower.includes("cutting")) {
+      displayName = "Saw & Cutting Tools";
+    } else if (lower.includes("welding")) {
       displayName = "Welding & Equipment";
+    } else if (lower.includes("machinery") || lower.includes("construction")) {
+      displayName = "Machinery & Construction";
+    } else if (lower.includes("plumbing") || lower.includes("water")) {
+      displayName = "Plumbing & Water Management";
+    } else if (lower.includes("measuring") || lower.includes("levelling") || lower.includes("marking")) {
+      displayName = "Measuring & Levelling Tools";
+    } else if (lower.includes("compressor")) {
+      displayName = "Compressors & Accessories";
+    } else if (lower.includes("accessory") || lower.includes("consumable")) {
+      displayName = "Accessories & Consumables";
+    } else if (lower.includes("janitorial") || lower.includes("cleaning")) {
+      displayName = "Janitorial & Cleaning";
+    } else if (lower.includes("storage") || lower.includes("tool set")) {
+      displayName = "Tool Sets & Storage";
+    } else if (lower.includes("agricultural")) {
+      displayName = "Agricultural Equipments";
+    } else if (lower.includes("lab0ratory") || lower.includes("laboratory")) {
+      displayName = "Laboratory Equipment";
     } else {
-      displayName = rawCategory.replace(/\b\w/g, (char) => char.toUpperCase());
+      displayName = rawCategory
+        .toLowerCase()
+        .split(" ")
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ")
+        .replace(/\bAnd\b/g, "&");
     }
 
     const key = displayName.toLowerCase();
@@ -582,7 +630,7 @@ storeRouter.get("/collections", async (request, response) => {
   const stockedTrendingRows = trendingRows.filter((product) => product.balances.reduce((sum, balance) => sum + Number(balance.onHand) - Number(balance.reserved), 0) > 0);
   const stockedNewArrivalRows = newArrivalRows
     .filter((product) => product.balances.reduce((sum, balance) => sum + Number(balance.onHand) - Number(balance.reserved), 0) > 0)
-    .slice(0, 4);
+    .slice(0, 20);
 
   const metadata = await getStorefrontProductMetadata(
     business.id,
@@ -1170,4 +1218,101 @@ paystackWebhookRouter.post("/paystack", async (request, response) => {
   }
   payment = ref ? await prisma.payment.findFirst({ where: { provider, providerReference: ref }, include: { onlineOrder: true } }) : null;
   response.status(200).json({ received: true, processed: Boolean(payment) });
+});
+
+const newsletterSubscribeSchema = z.object({
+  email: z.string().trim().email("Please enter a valid email address.").max(254),
+  storeSlug: z.string().trim().optional(),
+});
+
+storeRouter.post("/newsletter/subscribe", async (request, response) => {
+  const parsed = newsletterSubscribeSchema.safeParse(request.body);
+  if (!parsed.success) {
+    throw new ApiError(400, parsed.error.issues[0]?.message || "Invalid email address.", "VALIDATION_ERROR");
+  }
+
+  const normalizedEmail = parsed.data.email.toLowerCase();
+  const business = await resolveStoreBusiness(parsed.data.storeSlug);
+
+  const subscriber = await prisma.newsletterSubscriber.upsert({
+    where: {
+      businessId_email: {
+        businessId: business.id,
+        email: normalizedEmail,
+      },
+    },
+    create: {
+      businessId: business.id,
+      email: normalizedEmail,
+      status: "ACTIVE",
+      source: "STOREFRONT_FOOTER",
+    },
+    update: {
+      status: "ACTIVE",
+      updatedAt: new Date(),
+    },
+  });
+
+  // Dispatch Welcome & New Arrivals / Trending digest email in background
+  sendEquipmentDigestEmail({
+    businessId: business.id,
+    email: normalizedEmail,
+    isWelcome: true,
+  })
+    .then(async () => {
+      await prisma.newsletterSubscriber.update({
+        where: { id: subscriber.id },
+        data: { lastNotifiedAt: new Date() },
+      });
+    })
+    .catch((err) => {
+      console.warn("[Newsletter] Failed to dispatch welcome digest email:", err);
+    });
+
+  response.status(200).json({
+    data: {
+      success: true,
+      email: normalizedEmail,
+      message: "You're in the loop! We've sent a welcome catalog with our latest equipment updates and new arrivals to your inbox.",
+    },
+  });
+});
+
+storeRouter.get("/newsletter/unsubscribe", async (request, response) => {
+  const email = typeof request.query.email === "string" ? request.query.email.trim().toLowerCase() : "";
+  const businessId = typeof request.query.business === "string" ? request.query.business.trim() : undefined;
+
+  if (!email) {
+    return response.status(400).send("<h3>Missing email address.</h3>");
+  }
+
+  await prisma.newsletterSubscriber.updateMany({
+    where: {
+      email,
+      ...(businessId ? { businessId } : {}),
+    },
+    data: {
+      status: "UNSUBSCRIBED",
+      updatedAt: new Date(),
+    },
+  });
+
+  response.send(`
+    <!DOCTYPE html>
+    <html>
+      <head><title>Unsubscribed • Oceanic Tools Monger</title><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+      <body style="font-family: sans-serif; background-color: #fafaf9; color: #1c1917; display: flex; align-items: center; justify-content: center; min-height: 80vh; margin: 0; padding: 20px;">
+        <div style="max-width: 480px; background: white; border: 1px solid #e7e5e4; border-radius: 20px; padding: 36px 28px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.05);">
+          <div style="font-size: 36px; margin-bottom: 12px;">✓</div>
+          <h2 style="margin: 0 0 10px 0; font-size: 22px;">You Have Been Unsubscribed</h2>
+          <p style="color: #78716c; font-size: 14px; line-height: 1.6; margin: 0 0 24px 0;">
+            ${email} has been unsubscribed from Oceanic Tools Monger equipment alerts and newsletters. You can rejoin anytime by entering your email on our store.
+          </p>
+          <a href="/" style="display: inline-block; background-color: #1c1917; color: white; text-decoration: none; padding: 10px 22px; border-radius: 10px; font-size: 13px; font-weight: bold;">
+            Return to Store
+          </a>
+        </div>
+      </body>
+    </html>
+  `);
 });

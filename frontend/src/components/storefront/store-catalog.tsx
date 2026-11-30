@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { HeroCarousel } from "./hero-carousel";
 import { StoreProductCard } from "./store-product-card";
 import type { StoreProduct } from "@/data/tools-catalog";
-import type { StoreBranch, StoreCategorySummary } from "@/services/store/store.service";
+import { subscribeNewsletter, type StoreBranch, type StoreCategorySummary } from "@/services/store/store.service";
+import { useToastStore } from "@/stores/toast.store";
 import { smartSearchMatch } from "@/lib/smart-search";
 
 interface StoreCatalogProps {
@@ -106,15 +107,192 @@ const DAILY_SAFETY_BOOT_BANNERS = [
   { local: "/images/promotions/safety-boots/day-13.jpg", fallback: "/images/hero/hero-cat-boots.jpg" },
 ];
 
-function normalizeCategory(value: string) {
-  const category = value.trim().toLowerCase();
-  if (["power tool", "power tools"].includes(category)) return "power-tools";
-  if (["nail", "nails", "fasteners & nails"].includes(category)) return "fasteners-nails";
-  if (["safety", "boots", "safety & boots"].includes(category)) return "safety-boots";
-  if (["saw tools", "sawing", "saw & cutting tools"].includes(category)) return "saw-cutting-tools";
-  if (["hand tool", "hand tools"].includes(category)) return "hand-tools";
-  if (["welding", "welding & equipment"].includes(category)) return "welding-equipment";
-  return category.replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+function normalizeCategoryKey(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+}
+
+export function matchesCategory(
+  product: { category?: string; name?: string; subcategory?: string | null; tags?: string[] },
+  filter: string
+): boolean {
+  if (!filter || filter === "all") return true;
+
+  const filterKey = normalizeCategoryKey(filter);
+  const prodCat = product.category || "";
+  const prodKey = normalizeCategoryKey(prodCat);
+
+  // 1. Direct match
+  if (filterKey === prodKey) return true;
+
+  // 2. Substring containment between keys
+  if (prodKey.includes(filterKey) || filterKey.includes(prodKey)) return true;
+
+  // 3. Power Tools group
+  const isFilterPowerTools =
+    filterKey.includes("power-tool") ||
+    filterKey === "power-tools" ||
+    filterKey === "power" ||
+    filterKey.includes("cordless");
+  const isProdPowerTools =
+    prodKey.includes("power-tool") ||
+    prodKey.includes("power") ||
+    prodCat.toUpperCase().includes("POWER TOOLS");
+  if (isFilterPowerTools && isProdPowerTools) return true;
+
+  // 4. Hand Tools group
+  const isFilterHandTools =
+    filterKey.includes("hand-tool") ||
+    filterKey === "hand-tools" ||
+    filterKey === "hand";
+  const isProdHandTools =
+    prodKey.includes("hand-tool") ||
+    prodCat.toUpperCase().includes("HAND TOOLS");
+  if (isFilterHandTools && isProdHandTools) return true;
+
+  // 5. Safety & Boots group
+  const isFilterSafety =
+    filterKey.includes("safety") ||
+    filterKey.includes("boot") ||
+    filterKey.includes("ppe");
+  const isProdSafety =
+    prodKey.includes("safety") ||
+    prodKey.includes("boot") ||
+    prodKey.includes("ppe") ||
+    prodCat.toUpperCase().includes("SAFETY") ||
+    prodCat.toUpperCase().includes("PPE");
+  if (isFilterSafety && isProdSafety) return true;
+
+  // 6. Fasteners & Nails / Hardware group
+  const isFilterFasteners =
+    filterKey.includes("fastener") ||
+    filterKey.includes("nail") ||
+    filterKey.includes("hardware");
+  const isProdFasteners =
+    prodKey.includes("fastener") ||
+    prodKey.includes("nail") ||
+    prodKey.includes("hardware") ||
+    prodCat.toUpperCase().includes("HARDWARE");
+  if (isFilterFasteners && isProdFasteners) return true;
+
+  // 7. Saws & Cutters / Saw & Cutting Tools group
+  const isFilterSaws =
+    filterKey.includes("saw") ||
+    filterKey.includes("cutter") ||
+    filterKey.includes("cutting");
+  if (isFilterSaws) {
+    const textToCheck = `${product.name || ""} ${prodCat} ${product.subcategory || ""}`.toLowerCase();
+    if (
+      textToCheck.includes("saw") ||
+      textToCheck.includes("cutter") ||
+      textToCheck.includes("cutting") ||
+      textToCheck.includes("blade")
+    ) {
+      return true;
+    }
+  }
+
+  // 8. Machinery & Construction
+  const isFilterMachinery =
+    filterKey.includes("machinery") ||
+    filterKey.includes("construction");
+  const isProdMachinery =
+    prodKey.includes("machinery") ||
+    prodKey.includes("construction") ||
+    prodCat.toUpperCase().includes("MACHINERY");
+  if (isFilterMachinery && isProdMachinery) return true;
+
+  // 9. Plumbing & Water
+  const isFilterPlumbing =
+    filterKey.includes("plumbing") ||
+    filterKey.includes("water");
+  const isProdPlumbing =
+    prodKey.includes("plumbing") ||
+    prodKey.includes("water") ||
+    prodCat.toUpperCase().includes("PLUMBING");
+  if (isFilterPlumbing && isProdPlumbing) return true;
+
+  // 10. Measuring & Levelling
+  const isFilterMeasuring =
+    filterKey.includes("measuring") ||
+    filterKey.includes("marking") ||
+    filterKey.includes("levelling") ||
+    filterKey.includes("leveling");
+  const isProdMeasuring =
+    prodKey.includes("measuring") ||
+    prodKey.includes("marking") ||
+    prodKey.includes("levelling") ||
+    prodCat.toUpperCase().includes("MEASURING");
+  if (isFilterMeasuring && isProdMeasuring) return true;
+
+  // 11. Janitorial & Cleaning
+  const isFilterCleaning =
+    filterKey.includes("janitorial") ||
+    filterKey.includes("cleaning") ||
+    filterKey.includes("maintenance");
+  const isProdCleaning =
+    prodKey.includes("janitorial") ||
+    prodKey.includes("cleaning") ||
+    prodCat.toUpperCase().includes("JANITORIAL");
+  if (isFilterCleaning && isProdCleaning) return true;
+
+  // 12. Compressors
+  const isFilterCompressors = filterKey.includes("compressor");
+  const isProdCompressors =
+    prodKey.includes("compressor") ||
+    prodCat.toUpperCase().includes("COMPRESSOR");
+  if (isFilterCompressors && isProdCompressors) return true;
+
+  // 13. Tool Sets & Storage
+  const isFilterStorage =
+    filterKey.includes("storage") ||
+    filterKey.includes("tool-set") ||
+    filterKey.includes("tools-set");
+  const isProdStorage =
+    prodKey.includes("storage") ||
+    prodKey.includes("tool-set") ||
+    prodCat.toUpperCase().includes("TOOL STORAGE") ||
+    prodCat.toUpperCase().includes("TOOLS SETS");
+  if (isFilterStorage && isProdStorage) return true;
+
+  // 14. Word token overlap: check if any significant word (>=4 chars) matches
+  const filterWords = filterKey.split("-").filter((w) => w.length >= 4 && !["with", "and", "from", "tools"].includes(w));
+  const prodWords = prodKey.split("-").filter((w) => w.length >= 4 && !["with", "and", "from", "tools"].includes(w));
+  if (filterWords.some((fw) => prodWords.includes(fw))) return true;
+
+  return false;
+}
+
+function isCategoryActive(catName: string, activeCategory: string): boolean {
+  if (!activeCategory || activeCategory === "all") return catName === "all";
+  if (catName === "all") return false;
+  return matchesCategory({ category: catName }, activeCategory);
+}
+
+function formatCategoryDisplayName(raw: string): string {
+  const lower = raw.trim().toLowerCase();
+  if (lower.includes("power tool")) return "Power Tools";
+  if (lower.includes("hand tool")) return "Hand Tools";
+  if (lower.includes("safety") || lower.includes("ppe") || lower.includes("boots")) return "Safety & Boots";
+  if (lower.includes("nail") || lower.includes("fastener") || lower.includes("hardware")) return "Fasteners & Nails";
+  if (lower.includes("saw") || lower.includes("cutting")) return "Saw & Cutting Tools";
+  if (lower.includes("machinery") || lower.includes("construction")) return "Machinery & Construction";
+  if (lower.includes("plumbing") || lower.includes("water")) return "Plumbing & Water Management";
+  if (lower.includes("measuring") || lower.includes("levelling") || lower.includes("marking")) return "Measuring & Levelling Tools";
+  if (lower.includes("compressor")) return "Compressors & Accessories";
+  if (lower.includes("accessory") || lower.includes("consumable")) return "Accessories & Consumables";
+  if (lower.includes("janitorial") || lower.includes("cleaning")) return "Janitorial & Cleaning";
+  if (lower.includes("storage") || lower.includes("tool set")) return "Tool Sets & Storage";
+  return raw
+    .toLowerCase()
+    .split(" ")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ")
+    .replace(/\bAnd\b/g, "&");
 }
 
 function getPageNumbers(current: number, total: number): (number | "...")[] {
@@ -135,6 +313,7 @@ export function StoreCatalog({
   categories,
   trendingProducts = [],
   newArrivals = [],
+  storeSlug,
   selectedCategory,
   selectedBadge,
   searchFilter,
@@ -148,6 +327,87 @@ export function StoreCatalog({
   const [maxPrice, setMaxPrice] = useState<number>(350000);
   const [inStockOnly, setInStockOnly] = useState<boolean>(false);
   const [showMobileFilters, setShowMobileFilters] = useState<boolean>(false);
+
+  // Newsletter subscription state
+  const [newsletterEmail, setNewsletterEmail] = useState("");
+  const [newsletterLoading, setNewsletterLoading] = useState(false);
+  const [newsletterSuccess, setNewsletterSuccess] = useState(false);
+  const [newsletterMessage, setNewsletterMessage] = useState("");
+  const [newsletterError, setNewsletterError] = useState("");
+
+  const handleNewsletterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const emailToSubmit = newsletterEmail.trim();
+    if (!emailToSubmit || !emailToSubmit.includes("@")) {
+      setNewsletterError("Please enter a valid email address.");
+      return;
+    }
+
+    setNewsletterLoading(true);
+    setNewsletterError("");
+    try {
+      const res = await subscribeNewsletter(emailToSubmit, storeSlug);
+      setNewsletterSuccess(true);
+      setNewsletterMessage(res.message);
+      useToastStore.getState().showToast({
+        title: "Subscribed to Equipment Updates",
+        message: "We've dispatched your welcome catalog with new arrivals to " + emailToSubmit,
+      });
+    } catch (err) {
+      setNewsletterError(err instanceof Error ? err.message : "Failed to subscribe. Please try again.");
+    } finally {
+      setNewsletterLoading(false);
+    }
+  };
+
+  // New Arrivals Carousel Ref & Scroll state
+  const newArrivalsRef = useRef<HTMLDivElement>(null);
+  const [canScrollNewArrivalsLeft, setCanScrollNewArrivalsLeft] = useState(false);
+  const [canScrollNewArrivalsRight, setCanScrollNewArrivalsRight] = useState(false);
+
+  // Combine new arrivals with catalog products so there are plenty to scroll through
+  const displayNewArrivals = useMemo(() => {
+    const list = [...newArrivals];
+    const seenIds = new Set(list.map((p) => p.id));
+    for (const p of initialProducts) {
+      if (list.length >= 20) break;
+      if (!seenIds.has(p.id) && p.inStock) {
+        list.push(p);
+        seenIds.add(p.id);
+      }
+    }
+    return list;
+  }, [newArrivals, initialProducts]);
+
+  const checkNewArrivalsScroll = useCallback(() => {
+    if (!newArrivalsRef.current) return;
+    const { scrollLeft, scrollWidth, clientWidth } = newArrivalsRef.current;
+    setCanScrollNewArrivalsLeft(scrollLeft > 5);
+    setCanScrollNewArrivalsRight(scrollLeft + clientWidth < scrollWidth - 5);
+  }, []);
+
+  useEffect(() => {
+    const el = newArrivalsRef.current;
+    if (!el) return;
+    checkNewArrivalsScroll();
+    const timer = setTimeout(checkNewArrivalsScroll, 120);
+    el.addEventListener("scroll", checkNewArrivalsScroll, { passive: true });
+    window.addEventListener("resize", checkNewArrivalsScroll);
+    return () => {
+      clearTimeout(timer);
+      el.removeEventListener("scroll", checkNewArrivalsScroll);
+      window.removeEventListener("resize", checkNewArrivalsScroll);
+    };
+  }, [checkNewArrivalsScroll, displayNewArrivals]);
+
+  const scrollNewArrivals = (direction: "left" | "right") => {
+    if (!newArrivalsRef.current) return;
+    const scrollAmount = newArrivalsRef.current.clientWidth * 0.75;
+    newArrivalsRef.current.scrollBy({
+      left: direction === "left" ? -scrollAmount : scrollAmount,
+      behavior: "smooth",
+    });
+  };
 
   // Daily rotating index (13 days rotation cycle based on UTC calendar day)
   const dayIndex = useMemo(() => {
@@ -169,7 +429,7 @@ export function StoreCatalog({
     const map = new Map<string, { name: string; slug: string; count: number; image?: string }>();
     for (const p of products) {
       if (!p.category) continue;
-      const raw = p.category.trim();
+      const raw = formatCategoryDisplayName(p.category.trim());
       const key = raw.toLowerCase();
       const slug = key.replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
       const existing = map.get(key);
@@ -192,7 +452,7 @@ export function StoreCatalog({
   // Filtered & sorted catalog
   const filteredProducts = useMemo(() => {
     const result = [...products].filter((p) => {
-      if (activeCategory !== "all" && normalizeCategory(p.category) !== normalizeCategory(activeCategory)) {
+      if (activeCategory !== "all" && !matchesCategory(p, activeCategory)) {
         return false;
       }
       if (selectedBadge && p.badge !== selectedBadge) {
@@ -335,7 +595,7 @@ export function StoreCatalog({
                         <button
                           onClick={() => setActiveCategory(cat.name)}
                           className={`w-full text-left text-sm px-3 py-2 rounded-lg transition-colors flex justify-between items-center ${
-                            activeCategory.toLowerCase() === cat.name.toLowerCase()
+                            isCategoryActive(cat.name, activeCategory)
                               ? "bg-peach-dark text-white font-semibold"
                               : "text-charcoal-light hover:bg-peach-xlight hover:text-charcoal"
                           }`}
@@ -445,7 +705,7 @@ export function StoreCatalog({
                           type="button"
                           onClick={() => setActiveCategory(cat.name)}
                           className={`text-xs px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
-                            activeCategory.toLowerCase() === cat.name.toLowerCase()
+                            isCategoryActive(cat.name, activeCategory)
                               ? "bg-peach-dark text-white font-semibold"
                               : "bg-white border border-peach-light text-charcoal-light hover:bg-peach-xlight hover:text-charcoal"
                           }`}
@@ -764,8 +1024,8 @@ export function StoreCatalog({
             </div>
           </section>
 
-          {/* New Arrivals */}
-          <section className="bg-peach-xlight py-10 sm:py-16">
+          {/* New Arrivals - Horizontal Scrolling Showcase */}
+          <section className="bg-peach-xlight py-10 sm:py-16 overflow-hidden">
             <div className="max-w-7xl mx-auto px-4 sm:px-6">
               <div className="flex items-end justify-between mb-5 sm:mb-8">
                 <div>
@@ -776,13 +1036,94 @@ export function StoreCatalog({
                     New Arrivals
                   </h2>
                 </div>
+
+                <div className="flex items-center gap-3">
+                  <Link
+                    href="/store?badge=NEW"
+                    className="text-sm font-semibold text-peach-dark hover:text-peach-deep underline underline-offset-2 hidden sm:block"
+                  >
+                    View All ({displayNewArrivals.length})
+                  </Link>
+
+                  {/* Header Arrow Controls */}
+                  <div className="hidden sm:flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => scrollNewArrivals("left")}
+                      disabled={!canScrollNewArrivalsLeft}
+                      className="w-9 h-9 rounded-full bg-white border border-peach-light text-charcoal flex items-center justify-center hover:bg-peach-dark hover:text-white hover:border-peach-dark disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer shadow-2xs"
+                      aria-label="Previous new arrivals"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => scrollNewArrivals("right")}
+                      disabled={!canScrollNewArrivalsRight}
+                      className="w-9 h-9 rounded-full bg-white border border-peach-light text-charcoal flex items-center justify-center hover:bg-peach-dark hover:text-white hover:border-peach-dark disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer shadow-2xs"
+                      aria-label="Next new arrivals"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              {newArrivals.length > 0 ? (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-5">
-                  {newArrivals.map((p) => (
-                    <StoreProductCard key={p.id} product={p} />
-                  ))}
+              {displayNewArrivals.length > 0 ? (
+                /* Carousel Container with Floating Left and Right Navigation Arrows */
+                <div className="relative group/newarrivals">
+                  {/* Floating Left Button */}
+                  <button
+                    type="button"
+                    onClick={() => scrollNewArrivals("left")}
+                    disabled={!canScrollNewArrivalsLeft}
+                    className={`absolute -left-2 sm:-left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 backdrop-blur-xs border border-peach-light/90 text-charcoal flex items-center justify-center shadow-md hover:bg-peach-dark hover:text-white hover:border-peach-dark hover:scale-105 active:scale-95 transition-all cursor-pointer ${
+                      canScrollNewArrivalsLeft
+                        ? "opacity-100 pointer-events-auto"
+                        : "opacity-0 pointer-events-none"
+                    }`}
+                    aria-label="Scroll left to see more new arrivals"
+                  >
+                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
+                    </svg>
+                  </button>
+
+                  {/* Horizontal Carousel Track */}
+                  <div
+                    ref={newArrivalsRef}
+                    className="-mx-4 flex gap-3.5 sm:gap-5 overflow-x-auto hide-scrollbar snap-x snap-mandatory px-4 pb-3 sm:mx-0 sm:px-0 scroll-smooth"
+                  >
+                    {displayNewArrivals.map((p) => (
+                      <div
+                        key={p.id}
+                        className="w-[68vw] max-w-[240px] min-[480px]:w-[46vw] sm:w-[38vw] sm:max-w-[270px] md:w-[28vw] md:max-w-[280px] lg:w-[calc(25%-15px)] flex-none snap-start flex flex-col"
+                      >
+                        <StoreProductCard product={p} />
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Floating Right Button */}
+                  <button
+                    type="button"
+                    onClick={() => scrollNewArrivals("right")}
+                    disabled={!canScrollNewArrivalsRight}
+                    className={`absolute -right-2 sm:-right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 backdrop-blur-xs border border-peach-light/90 text-charcoal flex items-center justify-center shadow-md hover:bg-peach-dark hover:text-white hover:border-peach-dark hover:scale-105 active:scale-95 transition-all cursor-pointer ${
+                      canScrollNewArrivalsRight
+                        ? "opacity-100 pointer-events-auto"
+                        : "opacity-0 pointer-events-none"
+                    }`}
+                    aria-label="Scroll right to see more new arrivals"
+                  >
+                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+                    </svg>
+                  </button>
                 </div>
               ) : (
                 <p className="text-sm text-charcoal-light">No published products yet.</p>
@@ -830,22 +1171,60 @@ export function StoreCatalog({
               <p className="text-white/60 text-base mb-8">
                 Get new arrivals, equipment guides, and exclusive discounts delivered directly to your inbox.
               </p>
-              <form className="flex flex-col sm:flex-row gap-3 max-w-md mx-auto" onSubmit={(e) => e.preventDefault()}>
-                <input
-                  type="email"
-                  placeholder="Enter your email address"
-                  className="flex-1 px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm focus:outline-none focus:ring-2 focus:ring-peach"
-                />
-                <button
-                  type="submit"
-                  className="px-6 py-3 bg-peach-dark text-white rounded-xl text-sm font-semibold hover:bg-peach-deep transition-colors whitespace-nowrap"
-                >
-                  Subscribe
-                </button>
-              </form>
-              <p className="text-xs text-white/30 mt-4">
-                No spam. Unsubscribe anytime.
-              </p>
+
+              {newsletterSuccess ? (
+                <div className="bg-emerald-950/60 border border-emerald-500/40 rounded-2xl p-6 max-w-md mx-auto text-center space-y-2.5 animate-in fade-in zoom-in-95 duration-200">
+                  <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-xl font-bold mx-auto border border-emerald-500/30">
+                    ✓
+                  </div>
+                  <h3 className="font-display text-lg font-bold text-white">You&apos;re Subscribed!</h3>
+                  <p className="text-white/80 text-xs sm:text-sm leading-relaxed">
+                    {newsletterMessage || "We've sent a welcome catalog with our latest equipment updates directly to your inbox."}
+                  </p>
+                  <p className="text-[11px] text-white/40 pt-1">
+                    Watch for new arrival drops, tool guides, and restocks.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <form className="flex flex-col sm:flex-row gap-3 max-w-md mx-auto" onSubmit={handleNewsletterSubmit}>
+                    <input
+                      type="email"
+                      value={newsletterEmail}
+                      onChange={(e) => {
+                        setNewsletterEmail(e.target.value);
+                        if (newsletterError) setNewsletterError("");
+                      }}
+                      disabled={newsletterLoading}
+                      placeholder="Enter your email address"
+                      required
+                      className="flex-1 px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm focus:outline-none focus:ring-2 focus:ring-peach disabled:opacity-50"
+                    />
+                    <button
+                      type="submit"
+                      disabled={newsletterLoading}
+                      className="px-6 py-3 bg-peach-dark text-white rounded-xl text-sm font-semibold hover:bg-peach-deep transition-colors whitespace-nowrap disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                    >
+                      {newsletterLoading ? (
+                        <>
+                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                          <span>Subscribing…</span>
+                        </>
+                      ) : (
+                        "Subscribe"
+                      )}
+                    </button>
+                  </form>
+                  {newsletterError && (
+                    <p className="text-xs text-rose-400 mt-3 font-medium animate-in fade-in">
+                      {newsletterError}
+                    </p>
+                  )}
+                  <p className="text-xs text-white/30 mt-4">
+                    No spam. Unsubscribe anytime.
+                  </p>
+                </>
+              )}
             </div>
           </section>
         </>

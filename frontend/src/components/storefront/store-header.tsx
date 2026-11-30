@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useStoreCart } from "@/stores/store-cart.store";
 import { useCustomerAuth } from "@/stores/customer-auth.store";
+import { useStoreWishlist } from "@/stores/store-wishlist.store";
 import { CustomerProfileDropdown } from "./customer-profile-dropdown";
 import { AdminUiIcon } from "@/components/admin-ui-icon";
 import { FourDotLoader } from "@/components/four-dot-loader";
@@ -33,6 +34,11 @@ export function StoreHeader({}: StoreHeaderProps = {}) {
   const searchParams = useSearchParams();
   const { items, setDrawerOpen } = useStoreCart();
   const { customer, logout } = useCustomerAuth();
+  const wishlistCount = useStoreWishlist((state) => state.count);
+
+  useEffect(() => {
+    useStoreWishlist.getState().fetchWishlistIds();
+  }, []);
   
   // Initialize search state from URL
   const initialSearch = searchParams.get("search") || "";
@@ -152,15 +158,22 @@ export function StoreHeader({}: StoreHeaderProps = {}) {
 
           {/* Desktop Nav */}
           <nav className="hidden lg:flex items-center gap-1 flex-1">
-            {NAV_LINKS.map((link) => (
-              <Link
-                key={link.label}
-                href={link.href}
-                className="px-3 py-2 text-sm font-medium text-charcoal-light hover:text-peach-dark hover:bg-peach-xlight rounded-lg transition-colors duration-150 whitespace-nowrap"
-              >
-                {link.label}
-              </Link>
-            ))}
+            {NAV_LINKS.map((link) => {
+              const active = isCurrentLink(link.href);
+              return (
+                <Link
+                  key={link.label}
+                  href={link.href}
+                  className={`px-3 py-2 text-sm font-medium rounded-lg transition-colors duration-150 whitespace-nowrap ${
+                    active
+                      ? "text-peach-dark bg-peach-xlight font-semibold"
+                      : "text-charcoal-light hover:text-peach-dark hover:bg-peach-xlight"
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
           </nav>
 
           {/* Right Action Icons */}
@@ -196,6 +209,7 @@ export function StoreHeader({}: StoreHeaderProps = {}) {
               href="/wishlist"
               className="relative p-2 text-charcoal hover:text-rose-500 hover:bg-rose-50 rounded-lg transition-colors hidden sm:block"
               aria-label="Wishlist"
+              title="My Wishlist"
             >
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
                 <path
@@ -204,6 +218,11 @@ export function StoreHeader({}: StoreHeaderProps = {}) {
                   d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"
                 />
               </svg>
+              {wishlistCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 bg-rose-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center shadow-xs">
+                  {wishlistCount > 9 ? "9+" : wishlistCount}
+                </span>
+              )}
             </Link>
 
             {/* Cart Button */}
@@ -426,6 +445,11 @@ export function StoreHeader({}: StoreHeaderProps = {}) {
                       </div>
                       <span>Wishlist</span>
                     </div>
+                    {wishlistCount > 0 && (
+                      <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-rose-100 text-rose-600">
+                        {wishlistCount}
+                      </span>
+                    )}
                   </Link>
 
                   {/* Shopping Cart */}

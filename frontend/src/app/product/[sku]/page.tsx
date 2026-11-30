@@ -63,7 +63,7 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
   );
 
   const related = [...sameCategory, ...otherProducts]
-    .slice(0, 4)
+    .slice(0, 12)
     .map(mapStoreProductToCatalogProduct);
 
   return (

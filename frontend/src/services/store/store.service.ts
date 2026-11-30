@@ -127,8 +127,10 @@ export type StoreOrderDetails = {
   branch: { name: string; address: string | null };
   lines: {
     id: string;
+    productId?: string;
     productName: string;
     sku: string;
+    imageUrl?: string | null;
     quantity: number | string;
     unitPrice: number | string;
     lineTotal: number | string;
@@ -235,8 +237,91 @@ export async function registerStoreCustomer(input: { name: string; email: string
   return customerAccountRequest(`/customer-account/register?store=${encodeURIComponent(storeSlug)}`, input);
 }
 
+export type ReviewEligibility = {
+  canReview: boolean;
+  hasPurchased: boolean;
+  existingReview: { rating: number; comment: string | null; createdAt: string; updatedAt: string } | null;
+  email: string;
+};
+
+export async function checkProductReviewEligibility(productId: string): Promise<ReviewEligibility | null> {
+  const response = await fetch(`${API_BASE_URL}/customer-account/products/${encodeURIComponent(productId)}/review-eligibility`, {
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (response.status === 401) return null;
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(payload?.error?.message || "Could not check review eligibility.");
+  return payload?.data ?? null;
+}
+
 export async function submitProductReview(productId: string, input: { rating: number; comment: string }) {
   return customerAccountRequest(`/customer-account/products/${encodeURIComponent(productId)}/reviews`, input);
+}
+
+export type WishlistItemResponse = {
+  id: string;
+  productId: string;
+  createdAt: string;
+  product: {
+    id: string;
+    sku: string;
+    slug?: string;
+    name: string;
+    brand?: string;
+    category: string;
+    subcategory?: string | null;
+    model?: string | null;
+    categorySlug?: string;
+    price: number;
+    originalPrice?: number | null;
+    images: string[];
+    badge?: string;
+    rating: number;
+    reviewCount: number;
+    inStock: boolean;
+    stockCount?: number;
+    description?: string;
+    specifications?: Record<string, string>;
+    unit?: string;
+  };
+};
+
+export async function fetchCustomerWishlist(): Promise<WishlistItemResponse[]> {
+  const response = await fetch(`${API_BASE_URL}/customer-account/wishlist`, {
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (response.status === 401) throw new Error("UNAUTHORIZED");
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(payload?.error?.message || "Failed to load wishlist.");
+  return payload?.data ?? [];
+}
+
+export async function fetchCustomerWishlistIds(): Promise<{ productIds: string[]; count: number }> {
+  const response = await fetch(`${API_BASE_URL}/customer-account/wishlist/ids`, {
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (response.status === 401) return { productIds: [], count: 0 };
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) return { productIds: [], count: 0 };
+  return payload?.data ?? { productIds: [], count: 0 };
+}
+
+export async function addToCustomerWishlist(productId: string): Promise<{ success: boolean; isWishlisted: boolean; count: number }> {
+  return customerAccountRequest(`/customer-account/wishlist/${encodeURIComponent(productId)}`, {});
+}
+
+export async function removeFromCustomerWishlist(productId: string): Promise<{ success: boolean; isWishlisted: boolean; count: number }> {
+  const response = await fetch(`${API_BASE_URL}/customer-account/wishlist/${encodeURIComponent(productId)}`, {
+    method: "DELETE",
+    credentials: "include",
+    cache: "no-store",
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(payload?.error?.message || "Failed to remove from wishlist.");
+  return payload?.data;
 }
 
 async function customerAccountRequest(path: string, body: unknown) {
@@ -303,6 +388,25 @@ export async function trackStoreOrderForCustomer(orderNumber: string): Promise<S
   const json = await res.json().catch(() => null);
   if (!res.ok) {
     throw new Error(json?.error?.message || "We could not find an order matching your account and order number.");
+  }
+  return json.data;
+}
+
+export type SubscribeNewsletterResult = {
+  success: boolean;
+  email: string;
+  message: string;
+};
+
+export async function subscribeNewsletter(email: string, storeSlug?: string): Promise<SubscribeNewsletterResult> {
+  const res = await fetch(`${API_BASE_URL}/store/newsletter/subscribe`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, storeSlug }),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(json?.error?.message || "Failed to subscribe. Please verify your email.");
   }
   return json.data;
 }

@@ -1,15 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Product3DViewer } from "./product-3d-viewer";
 import { StoreProductCard } from "./store-product-card";
+import { ProductReviewModal } from "./product-review-modal";
 import { useStoreCart } from "@/stores/store-cart.store";
 import { useToastStore } from "@/stores/toast.store";
+import { useStoreWishlist } from "@/stores/store-wishlist.store";
 import { getOptimizedImageUrl } from "@/lib/image-utils";
 import type { StoreProduct } from "@/data/tools-catalog";
-import { fetchStoreStock, getCustomerAccount, loginStoreCustomer, registerStoreCustomer, submitProductReview, type CustomerAccount } from "@/services/store/store.service";
+import { fetchStoreStock } from "@/services/store/store.service";
 
 interface ProductDetailClientProps {
   product: StoreProduct;
@@ -51,18 +53,44 @@ export function ProductDetailClient({
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState<TabType>("Description");
-  const [isWishlisted, setIsWishlisted] = useState(false);
-  const [customer, setCustomer] = useState<CustomerAccount | null | undefined>(undefined);
-  const [authMode, setAuthMode] = useState<"login" | "register">("login");
-  const [authName, setAuthName] = useState("");
-  const [authEmail, setAuthEmail] = useState("");
-  const [authPhone, setAuthPhone] = useState("");
-  const [authPassword, setAuthPassword] = useState("");
-  const [reviewRating, setReviewRating] = useState("5");
-  const [reviewComment, setReviewComment] = useState("");
-  const [reviewError, setReviewError] = useState("");
-  const [reviewMessage, setReviewMessage] = useState("");
-  const [reviewBusy, setReviewBusy] = useState(false);
+  const isWishlisted = useStoreWishlist((state) => state.isWishlisted(product.id));
+  const toggleWishlistStore = useStoreWishlist((state) => state.toggleWishlist);
+  const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
+
+  // You May Also Like - Carousel Ref & Scroll State
+  const carouselRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const checkScroll = useCallback(() => {
+    if (!carouselRef.current) return;
+    const { scrollLeft, scrollWidth, clientWidth } = carouselRef.current;
+    setCanScrollLeft(scrollLeft > 5);
+    setCanScrollRight(scrollLeft + clientWidth < scrollWidth - 5);
+  }, []);
+
+  useEffect(() => {
+    const el = carouselRef.current;
+    if (!el) return;
+    checkScroll();
+    const timer = setTimeout(checkScroll, 100);
+    el.addEventListener("scroll", checkScroll, { passive: true });
+    window.addEventListener("resize", checkScroll);
+    return () => {
+      clearTimeout(timer);
+      el.removeEventListener("scroll", checkScroll);
+      window.removeEventListener("resize", checkScroll);
+    };
+  }, [checkScroll, relatedProducts]);
+
+  const scrollCarousel = (direction: "left" | "right") => {
+    if (!carouselRef.current) return;
+    const scrollAmount = carouselRef.current.clientWidth * 0.75;
+    carouselRef.current.scrollBy({
+      left: direction === "left" ? -scrollAmount : scrollAmount,
+      behavior: "smooth",
+    });
+  };
 
   useEffect(() => {
     let active = true;
@@ -89,14 +117,6 @@ export function ProductDetailClient({
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, [product.id, storeSlug]);
-
-  useEffect(() => {
-    if (activeTab !== "Reviews" || customer !== undefined) return;
-    getCustomerAccount().then(setCustomer).catch((error: unknown) => {
-      setReviewError(error instanceof Error ? error.message : "Could not check customer sign-in status.");
-      setCustomer(null);
-    });
-  }, [activeTab, customer]);
 
   const discountPercent =
     product.originalPrice && product.originalPrice > product.price
@@ -144,49 +164,6 @@ export function ProductDetailClient({
     );
     router.push("/checkout");
   };
-
-  async function submitCustomerAccess(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!storeSlug) {
-      setReviewError("This store is not available for customer sign-in right now.");
-      return;
-    }
-    setReviewError("");
-    setReviewMessage("");
-    setReviewBusy(true);
-    try {
-      if (authMode === "register") {
-        await registerStoreCustomer({ name: authName, email: authEmail, phone: authPhone || undefined, password: authPassword }, storeSlug);
-        setReviewMessage("Account created. Verify your email using the link we sent before signing in to review.");
-        setAuthMode("login");
-      } else {
-        const result = await loginStoreCustomer({ email: authEmail, password: authPassword }, storeSlug) as { customer: { id: string }; email: string };
-        setCustomer({ customerId: result.customer.id, email: result.email });
-        setAuthPassword("");
-        setReviewMessage("Signed in. You can now submit a verified-purchase review.");
-      }
-    } catch (error) {
-      setReviewError(error instanceof Error ? error.message : "Customer sign-in failed.");
-    } finally {
-      setReviewBusy(false);
-    }
-  }
-
-  async function submitReview(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setReviewError("");
-    setReviewMessage("");
-    setReviewBusy(true);
-    try {
-      await submitProductReview(product.id, { rating: Number(reviewRating), comment: reviewComment });
-      setReviewMessage("Thank you. Your verified-purchase review has been saved.");
-      router.refresh();
-    } catch (error) {
-      setReviewError(error instanceof Error ? error.message : "Could not save your review.");
-    } finally {
-      setReviewBusy(false);
-    }
-  }
 
   return (
     <div className="min-h-screen bg-white text-charcoal font-sans">
@@ -455,11 +432,11 @@ export function ProductDetailClient({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setIsWishlisted((w) => !w)}
-                  className={`w-12 h-12 rounded-xl border flex items-center justify-center transition-all ${
+                  onClick={() => toggleWishlistStore(product)}
+                  className={`w-12 h-12 rounded-xl border flex items-center justify-center transition-all cursor-pointer ${
                     isWishlisted
-                      ? "bg-red-500 border-red-500 text-white"
-                      : "border-peach text-charcoal-light hover:border-red-300 hover:text-red-500"
+                      ? "bg-rose-500 border-rose-500 text-white shadow-sm"
+                      : "border-peach text-charcoal-light hover:border-rose-300 hover:text-rose-500"
                   }`}
                   aria-label="Wishlist"
                 >
@@ -545,75 +522,146 @@ export function ProductDetailClient({
             )}
 
             {activeTab === "Reviews" && (
-              <div className="space-y-7">
-                <div className="flex items-center gap-5 rounded-2xl bg-peach-xlight p-5">
-                  <div>
-                    <p className="m-0 text-4xl font-bold text-charcoal">{product.reviewCount > 0 ? product.rating.toFixed(1) : "—"}</p>
-                    {product.reviewCount > 0 && <StarRating rating={product.rating} size="lg" />}
-                    <p className="mb-0 mt-1 text-xs text-charcoal-light">{product.reviewCount} verified reviews</p>
+              <div className="space-y-6">
+                {/* Review Header Banner with Write a Review Button */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl bg-peach-xlight p-5 border border-peach-light/70">
+                  <div className="flex items-center gap-4">
+                    <p className="m-0 text-4xl font-bold text-charcoal">
+                      {product.reviewCount > 0 ? product.rating.toFixed(1) : "—"}
+                    </p>
+                    <div>
+                      {product.reviewCount > 0 && <StarRating rating={product.rating} size="lg" />}
+                      <p className="mb-0 mt-0.5 text-xs text-charcoal-light">
+                        {product.reviewCount} verified review{product.reviewCount !== 1 ? "s" : ""}
+                      </p>
+                    </div>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsReviewModalOpen(true)}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-charcoal text-white hover:bg-peach-dark text-xs font-bold transition-all shadow-xs cursor-pointer self-start sm:self-auto"
+                  >
+                    <svg className="w-4 h-4 text-peach" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
+                    </svg>
+                    Write a Review
+                  </button>
                 </div>
 
-                {customer === undefined && <p className="text-sm text-charcoal-light">Checking customer sign-in…</p>}
-                {customer && (
-                  <form onSubmit={submitReview} className="grid gap-3 rounded-xl border border-peach-light p-4">
-                    <p className="m-0 text-sm text-charcoal-light">Signed in as {customer.email}. Reviews are accepted only after a paid purchase through the store or a linked in-store customer account.</p>
-                    <label className="grid gap-1 text-sm font-medium text-charcoal">Your rating
-                      <select value={reviewRating} onChange={(event) => setReviewRating(event.target.value)} className="h-10 rounded-lg border border-peach-light bg-white px-3">
-                        {[5, 4, 3, 2, 1].map((rating) => <option key={rating} value={rating}>{rating} {rating === 1 ? "star" : "stars"}</option>)}
-                      </select>
-                    </label>
-                    <label className="grid gap-1 text-sm font-medium text-charcoal">Your review <span className="font-normal text-charcoal-light">(optional)</span>
-                      <textarea value={reviewComment} onChange={(event) => setReviewComment(event.target.value)} maxLength={2000} rows={4} className="rounded-lg border border-peach-light p-3 font-normal" placeholder="Share your experience with this product." />
-                    </label>
-                    <button type="submit" disabled={reviewBusy} className="w-fit rounded-lg bg-charcoal px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{reviewBusy ? "Saving…" : "Submit review"}</button>
-                  </form>
-                )}
-                {customer === null && (
-                  <form onSubmit={submitCustomerAccess} className="grid gap-3 rounded-xl border border-peach-light p-4">
-                    <p className="m-0 text-sm text-charcoal-light">Sign in or create a verified customer account to leave a review. Reviews require a completed paid purchase.</p>
-                    {authMode === "register" && <>
-                      <label className="grid gap-1 text-sm font-medium text-charcoal">Name<input required value={authName} onChange={(event) => setAuthName(event.target.value)} className="h-10 rounded-lg border border-peach-light px-3 font-normal" /></label>
-                      <label className="grid gap-1 text-sm font-medium text-charcoal">Phone <span className="font-normal text-charcoal-light">(optional)</span><input value={authPhone} onChange={(event) => setAuthPhone(event.target.value)} className="h-10 rounded-lg border border-peach-light px-3 font-normal" /></label>
-                    </>}
-                    <label className="grid gap-1 text-sm font-medium text-charcoal">Email<input required type="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} className="h-10 rounded-lg border border-peach-light px-3 font-normal" /></label>
-                    <label className="grid gap-1 text-sm font-medium text-charcoal">Password<input required type="password" minLength={12} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} className="h-10 rounded-lg border border-peach-light px-3 font-normal" /></label>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button type="submit" disabled={reviewBusy || !storeSlug} className="rounded-lg bg-charcoal px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{reviewBusy ? "Please wait…" : authMode === "register" ? "Create account" : "Sign in"}</button>
-                      <button type="button" onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setReviewError(""); setReviewMessage(""); }} className="text-sm font-medium text-peach-dark underline">{authMode === "login" ? "Create an account" : "I already have an account"}</button>
-                    </div>
-                  </form>
-                )}
-                {reviewMessage && <p role="status" className="m-0 text-sm text-green-700">{reviewMessage}</p>}
-                {reviewError && <p role="alert" className="m-0 text-sm text-red-700">{reviewError}</p>}
-
-                <div className="space-y-4">
+                {/* Reviews List */}
+                <div className="space-y-4 pt-2">
                   {(product.reviews ?? []).map((review, index) => (
                     <article key={`${review.createdAt}-${index}`} className="border-b border-peach-light pb-4">
-                      <div className="flex items-center gap-2"><StarRating rating={review.rating} /><span className="text-sm font-semibold text-charcoal">{review.author}</span><time className="text-xs text-charcoal-light">{new Date(review.createdAt).toLocaleDateString()}</time></div>
-                      {review.comment && <p className="mb-0 mt-2 text-sm leading-relaxed text-charcoal-light">{review.comment}</p>}
+                      <div className="flex items-center gap-2">
+                        <StarRating rating={review.rating} />
+                        <span className="text-sm font-semibold text-charcoal">{review.author}</span>
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          ✓ Verified Buyer
+                        </span>
+                        <time className="text-xs text-charcoal-light ml-auto">
+                          {new Date(review.createdAt).toLocaleDateString()}
+                        </time>
+                      </div>
+                      {review.comment && (
+                        <p className="mb-0 mt-2 text-sm leading-relaxed text-charcoal-light">
+                          {review.comment}
+                        </p>
+                      )}
                     </article>
                   ))}
-                  {!product.reviews?.length && <p className="m-0 text-sm text-charcoal-light">No customer reviews yet.</p>}
+                  {!product.reviews?.length && (
+                    <div className="py-8 text-center text-charcoal-light space-y-1.5">
+                      <p className="text-sm font-medium">No customer reviews yet.</p>
+                      <p className="text-xs">
+                        Purchased this equipment? Be the first verified buyer to share your feedback.
+                      </p>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
           </div>
         </div>
 
-        {/* You May Also Like */}
+        {/* You May Also Like - Carousel */}
         {relatedProducts.length > 0 && (
-          <div className="mt-16">
-            <h2 className="font-display text-2xl font-bold text-charcoal mb-6">
-              You May Also Like
-            </h2>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-5">
-              {relatedProducts.map((p) => (
-                <StoreProductCard key={p.id} product={p} />
-              ))}
+          <div className="mt-16 sm:mt-20 pt-10 border-t border-peach-light/70">
+            <div className="mb-6">
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-peach-dark mb-1.5">
+                Curated Equipment
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-charcoal">
+                You May Also Like
+              </h2>
+            </div>
+
+            {/* Carousel Container with Left and Right Floating Navigation Arrows */}
+            <div className="relative group/carousel">
+              {/* Previous Button (Left of Carousel) */}
+              <button
+                type="button"
+                onClick={() => scrollCarousel("left")}
+                disabled={!canScrollLeft}
+                className={`absolute -left-2 sm:-left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 backdrop-blur-xs border border-peach-light/90 text-charcoal flex items-center justify-center shadow-md hover:bg-peach-dark hover:text-white hover:border-peach-dark hover:scale-105 active:scale-95 transition-all cursor-pointer ${
+                  canScrollLeft
+                    ? "opacity-100 pointer-events-auto"
+                    : "opacity-0 pointer-events-none"
+                }`}
+                aria-label="Scroll to previous products"
+              >
+                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
+                </svg>
+              </button>
+
+              {/* Horizontal Carousel Track */}
+              <div
+                ref={carouselRef}
+                className="-mx-4 flex gap-3.5 sm:gap-5 overflow-x-auto hide-scrollbar snap-x snap-mandatory px-4 pb-3 sm:mx-0 sm:px-0"
+              >
+                {relatedProducts.map((p) => (
+                  <div
+                    key={p.id}
+                    className="w-[68vw] max-w-[240px] min-[480px]:w-[46vw] sm:w-[38vw] sm:max-w-[270px] md:w-[28vw] md:max-w-[280px] lg:w-[calc(25%-15px)] flex-none snap-start flex flex-col"
+                  >
+                    <StoreProductCard product={p} />
+                  </div>
+                ))}
+              </div>
+
+              {/* Next Button (Right of Carousel) */}
+              <button
+                type="button"
+                onClick={() => scrollCarousel("right")}
+                disabled={!canScrollRight}
+                className={`absolute -right-2 sm:-right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 backdrop-blur-xs border border-peach-light/90 text-charcoal flex items-center justify-center shadow-md hover:bg-peach-dark hover:text-white hover:border-peach-dark hover:scale-105 active:scale-95 transition-all cursor-pointer ${
+                  canScrollRight
+                    ? "opacity-100 pointer-events-auto"
+                    : "opacity-0 pointer-events-none"
+                }`}
+                aria-label="Scroll to next products"
+              >
+                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+                </svg>
+              </button>
             </div>
           </div>
         )}
+        {/* Product Review Modal */}
+        <ProductReviewModal
+          isOpen={isReviewModalOpen}
+          onClose={() => setIsReviewModalOpen(false)}
+          product={{
+            id: product.id,
+            name: product.name,
+            sku: product.sku,
+            imageUrl: product.images[0],
+          }}
+          storeSlug={storeSlug}
+          onReviewSubmitted={() => router.refresh()}
+        />
       </div>
     </div>
   );

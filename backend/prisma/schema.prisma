@@ -232,6 +232,8 @@ model Business {
   installmentAgreements InstallmentAgreement[]
   installmentPayments   InstallmentPayment[]
   installmentRefunds    InstallmentRefund[]
+  customerWishlistItems CustomerWishlistItem[]
+  newsletterSubscribers NewsletterSubscriber[]
 }
 
 model Branch {
@@ -382,6 +384,7 @@ model Product {
   saleReturnLines     SaleReturnLine[]
   onlineOrderLines    OnlineOrderLine[]
   reviews             ProductReview[]
+  wishlistItems       CustomerWishlistItem[]
   transferLines       StockTransferLine[]
   countLines          StockCountLine[]
   reservations        StockReservation[]
@@ -697,6 +700,7 @@ model Customer {
   onlineOrders          OnlineOrder[]
   account               CustomerAccount?
   productReviews        ProductReview[]
+  wishlistItems         CustomerWishlistItem[]
   installmentAgreements InstallmentAgreement[]
 
   @@index([businessId, name])
@@ -732,6 +736,37 @@ model CustomerAccountToken {
   customerAccount   CustomerAccount @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
 
   @@index([customerAccountId, purpose, expiresAt])
+}
+
+model CustomerWishlistItem {
+  id         String   @id @default(cuid())
+  businessId String
+  customerId String
+  productId  String
+  createdAt  DateTime @default(now())
+
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, productId])
+  @@index([businessId, customerId])
+}
+
+model NewsletterSubscriber {
+  id             String    @id @default(cuid())
+  businessId     String
+  email          String    @db.VarChar(254)
+  status         String    @default("ACTIVE") @db.VarChar(20)
+  source         String    @default("STOREFRONT_FOOTER") @db.VarChar(60)
+  lastNotifiedAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  business       Business  @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, email])
+  @@index([businessId, status])
 }
 
 model EmailOutbox {

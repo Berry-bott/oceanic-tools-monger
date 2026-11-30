@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useStoreCart } from "@/stores/store-cart.store";
 import { useToastStore } from "@/stores/toast.store";
+import { useStoreWishlist } from "@/stores/store-wishlist.store";
 import { getOptimizedImageUrl } from "@/lib/image-utils";
 import type { StoreProduct } from "@/data/tools-catalog";
 
@@ -39,7 +40,8 @@ function StarRating({ rating }: { rating: number }) {
 
 export function StoreProductCard({ product, showQuickView = true }: StoreProductCardProps) {
   const { addItem } = useStoreCart();
-  const [isWishlisted, setIsWishlisted] = useState(false);
+  const isWishlisted = useStoreWishlist((state) => state.isWishlisted(product.id));
+  const toggleWishlistStore = useStoreWishlist((state) => state.toggleWishlist);
   const [isImageLoaded, setIsImageLoaded] = useState(false);
 
   const discountPercent =
@@ -69,10 +71,10 @@ export function StoreProductCard({ product, showQuickView = true }: StoreProduct
     });
   };
 
-  const toggleWishlist = (e: React.MouseEvent) => {
+  const toggleWishlist = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setIsWishlisted((prev) => !prev);
+    await toggleWishlistStore(product);
   };
 
   const detailUrl = `/product/${product.slug || product.sku}`;
@@ -82,8 +84,8 @@ export function StoreProductCard({ product, showQuickView = true }: StoreProduct
     : null;
 
   return (
-    <div className="product-card group relative bg-white rounded-2xl overflow-hidden border border-peach-light/60 hover:border-peach/40 shadow-sm transition-all duration-300">
-      <div className="relative overflow-hidden bg-peach-xlight aspect-[4/4.1] w-full">
+    <div className="product-card group relative bg-white rounded-2xl overflow-hidden border border-peach-light/60 hover:border-peach/40 shadow-sm transition-all duration-300 h-full flex flex-col">
+      <div className="relative overflow-hidden bg-peach-xlight aspect-[4/4.1] w-full shrink-0">
         <Link href={detailUrl} className="block w-full h-full">
           {/* Skeleton Shimmer Loader (Prevents CLS) */}
           {!isImageLoaded && product.images[0] && (
@@ -188,53 +190,55 @@ export function StoreProductCard({ product, showQuickView = true }: StoreProduct
         )}
       </div>
 
-      <div className="p-2.5 sm:p-3">
-        {/* Product Name */}
-        <Link
-          href={detailUrl}
-          className="line-clamp-2 block text-sm font-semibold leading-snug text-charcoal transition-colors hover:text-peach-dark"
-        >
-          {product.name}
-        </Link>
+      <div className="p-2.5 sm:p-3 flex-1 flex flex-col justify-between">
+        <div>
+          {/* Product Name */}
+          <Link
+            href={detailUrl}
+            className="line-clamp-2 block text-sm font-semibold leading-snug text-charcoal transition-colors hover:text-peach-dark min-h-[2.5rem]"
+          >
+            {product.name}
+          </Link>
 
-        {/* Brand, Model & Specs */}
-        <div className="mt-1.5 mb-2 flex min-w-0 items-start justify-between gap-3 text-[10px] leading-snug">
-          {/* Left: Brand & Model */}
-          <div className="min-w-0 flex-1">
-            {product.brand && (
-              <p className="font-bold uppercase tracking-[0.12em] text-peach-dark">
-                {product.brand}
-              </p>
-            )}
-            {product.model && (
-              <p className="mt-0.5 truncate font-medium text-charcoal-light">
-                Model: {product.model}
-              </p>
+          {/* Brand, Model & Specs */}
+          <div className="mt-1.5 mb-2 flex min-w-0 items-start justify-between gap-3 text-[10px] leading-snug">
+            {/* Left: Brand & Model */}
+            <div className="min-w-0 flex-1">
+              {product.brand && (
+                <p className="font-bold uppercase tracking-[0.12em] text-peach-dark">
+                  {product.brand}
+                </p>
+              )}
+              {product.model && (
+                <p className="mt-0.5 truncate font-medium text-charcoal-light">
+                  Model: {product.model}
+                </p>
+              )}
+            </div>
+
+            {/* Right: Specifications */}
+            {product.specifications && Object.keys(product.specifications).length > 0 && (
+              <div className="hidden min-w-0 flex-1 space-y-0.5 text-right text-charcoal-light sm:block">
+                {Object.entries(product.specifications).slice(0, 2).map(([key, value]) => (
+                  <p key={key} className="truncate">
+                    <span className="font-medium text-charcoal">{key}:</span> {value}
+                  </p>
+                ))}
+              </div>
             )}
           </div>
 
-          {/* Right: Specifications */}
-          {product.specifications && Object.keys(product.specifications).length > 0 && (
-            <div className="hidden min-w-0 flex-1 space-y-0.5 text-right text-charcoal-light sm:block">
-              {Object.entries(product.specifications).slice(0, 2).map(([key, value]) => (
-                <p key={key} className="truncate">
-                  <span className="font-medium text-charcoal">{key}:</span> {value}
-                </p>
-              ))}
+          {product.rating > 0 && product.reviewCount > 0 && (
+            <div className="mb-2 hidden items-center gap-1.5 sm:flex">
+              <StarRating rating={product.rating} />
+              <span className="text-[11px] text-charcoal-light">
+                {product.rating} ({product.reviewCount.toLocaleString()})
+              </span>
             </div>
           )}
         </div>
 
-        {product.rating > 0 && product.reviewCount > 0 && (
-          <div className="mb-2 hidden items-center gap-1.5 sm:flex">
-            <StarRating rating={product.rating} />
-            <span className="text-[11px] text-charcoal-light">
-              {product.rating} ({product.reviewCount.toLocaleString()})
-            </span>
-          </div>
-        )}
-
-        <div className="flex items-end justify-between gap-2">
+        <div className="flex items-end justify-between gap-2 mt-auto pt-2">
           <div className="min-w-0">
             <div className="flex items-baseline gap-1.5">
               <span className="text-sm font-bold text-charcoal sm:text-base">
