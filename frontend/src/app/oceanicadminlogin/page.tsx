@@ -108,7 +108,12 @@ export default function LoginPage() {
       </section>
 
       <section className="order-2 grid w-full place-items-center p-4 sm:p-10 lg:order-2">
-        <div className="w-full max-w-md rounded-2xl border border-[#dfe6e0] bg-white p-6 shadow-[0_20px_60px_rgba(18,38,30,0.06)] sm:p-9">
+        <div className="relative w-full max-w-md rounded-2xl border border-[#dfe6e0] bg-white p-6 shadow-[0_20px_60px_rgba(18,38,30,0.06)] sm:p-9">
+          <img
+            src="/images/hero/christmas-cap.png?v=2"
+            alt="Christmas cap"
+            className="pointer-events-none absolute -top-12 -right-10 h-40 w-auto rotate-[16deg] select-none drop-shadow-xl sm:-top-16 sm:-right-18 sm:h-52"
+          />
           <span className="inline-flex items-center gap-2 rounded-full border border-[#dcebe0] bg-[#eef7f2] px-3 py-1 text-xs font-bold text-[#1f6b53]">
             {isStaffLogin ? "Staff Portal" : "Admin Portal"}
           </span>

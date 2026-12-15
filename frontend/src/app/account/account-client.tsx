@@ -1397,7 +1397,12 @@ export function AccountClient() {
 
       {/* Right Column: Simple & Fast Storefront Sign In / Register */}
       <section className="order-2 flex w-full items-center justify-center p-4 sm:p-10 lg:order-2 lg:p-14">
-        <div className="w-full max-w-md rounded-3xl border border-slate-200/90 bg-white p-6 shadow-lg sm:p-10">
+        <div className="relative w-full max-w-md rounded-3xl border border-slate-200/90 bg-white p-6 shadow-lg sm:p-10">
+          <img
+            src="/images/hero/christmas-cap.png?v=2"
+            alt="Christmas cap"
+            className="pointer-events-none absolute -top-12 -right-10 h-40 w-auto rotate-[16deg] select-none drop-shadow-xl sm:-top-16 sm:-right-18 sm:h-52"
+          />
           {/* Header */}
           <div className="mb-6">
             <span className="text-[11px] font-bold uppercase tracking-widest text-[#149e8f] block mb-1">

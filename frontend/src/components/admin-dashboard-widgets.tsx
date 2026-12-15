@@ -193,8 +193,13 @@ export function DashboardPageHeading({
         <p className="mb-2 flex items-center gap-2 text-sm tracking-widest text-[#89968e]">
           <span className="size-1.5 rounded-full bg-[#62a47e]" /> {workspaceLabel}
         </p>
-        <h1 className="m-0 text-[25px] font-bold leading-tight tracking-tight text-[#1a2a22] max-[620px]:text-[22px]">
-          Good {greeting}, {businessName}
+        <h1 className="m-0 flex flex-wrap items-center gap-2 text-[25px] font-bold leading-tight tracking-tight text-[#1a2a22] max-[620px]:text-[22px]">
+          <span>Good {greeting}, {businessName}</span>
+          <img
+            src="/images/hero/christmas-cap.png?v=2"
+            alt="Christmas cap"
+            className="pointer-events-none -mt-2 h-9 w-auto rotate-[16deg] select-none drop-shadow-sm sm:h-11"
+          />
         </h1>
         <p className="mt-1.5 text-sm text-[#829087]">
           Here&apos;s what&apos;s happening across your business.

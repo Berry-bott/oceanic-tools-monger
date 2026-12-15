@@ -731,7 +731,7 @@ productsRouter.patch("/:productId", requireRoles("OWNER"), async (request, respo
   if (!parsed.success || Object.keys(parsed.data ?? {}).length === 0) throw new ApiError(400, "Provide at least one valid product field.", "VALIDATION_ERROR", parsed.success ? undefined : parsed.error.issues);
   const auth = response.locals.auth as AuthContext;
   const productId = request.params.productId as string;
-  const current = await prisma.product.findFirst({ where: { id: productId, businessId: auth.businessId }, select: { id: true, name: true, normalizedName: true, isPublished: true, costPrice: true, bottomPrice: true, sellingPrice: true } });
+  const current = await prisma.product.findFirst({ where: { id: productId, businessId: auth.businessId }, select: { id: true, sku: true, name: true, normalizedName: true, isPublished: true, costPrice: true, bottomPrice: true, sellingPrice: true } });
   if (!current) throw new ApiError(404, "Product not found.", "PRODUCT_NOT_FOUND");
   const data = parsed.data;
   const nextCostPrice = data.costPrice ?? Number(current.costPrice);
@@ -739,6 +739,16 @@ productsRouter.patch("/:productId", requireRoles("OWNER"), async (request, respo
   const nextBottomPrice = data.bottomPrice ?? Number(current.bottomPrice);
   const nextSellingPrice = data.sellingPrice ?? Number(current.sellingPrice);
   if (nextBottomPrice < nextCostPrice || nextSellingPrice < nextBottomPrice) throw new ApiError(400, "Product prices must satisfy cost price ≤ bottom price ≤ selling price.", "INVALID_PRODUCT_PRICE_RANGE");
+  const priceChanges = ([
+    ["cost price", current.costPrice, data.costPrice],
+    ["bottom price", current.bottomPrice, data.bottomPrice],
+    ["selling price", current.sellingPrice, data.sellingPrice],
+  ] as const).flatMap(([label, before, after]) => {
+    if (after === undefined) return [];
+    const beforeNum = Number(before);
+    const afterNum = Number(after);
+    return beforeNum === afterNum ? [] : [{ label, before: beforeNum, after: afterNum }];
+  });
   let categoryUpdate: { categoryId?: string | null; category?: string; subcategoryId?: string | null; subcategory?: string | null } = {};
   if (data.categoryId !== undefined || data.subcategoryId !== undefined || data.category !== undefined) {
     const currentProduct = await prisma.product.findUnique({ where: { id: productId }, select: { categoryId: true, subcategoryId: true } });
@@ -788,7 +798,26 @@ productsRouter.patch("/:productId", requireRoles("OWNER"), async (request, respo
       await transaction.productSpecification.deleteMany({ where: { productId } });
       if (data.specifications.length) await transaction.productSpecification.createMany({ data: data.specifications.map((item, position) => ({ productId, name: item.name, value: item.value, position })) });
     }
-    await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "PRODUCT_UPDATED", entityType: "Product", entityId: productId, before: { name: current.name }, after: { name: updated.name, sku: updated.sku, state: updated.state } });
+    await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "PRODUCT_UPDATED", entityType: "Product", entityId: productId, before: { name: current.name, costPrice: current.costPrice, bottomPrice: current.bottomPrice, sellingPrice: current.sellingPrice }, after: { name: updated.name, sku: updated.sku, state: updated.state, costPrice: updated.costPrice, bottomPrice: updated.bottomPrice, sellingPrice: updated.sellingPrice } });
+    if (priceChanges.length > 0) {
+      const owners = await transaction.user.findMany({ where: { businessId: auth.businessId, role: "OWNER", isActive: true }, select: { id: true } });
+      const actor = `${auth.name} (${auth.email}, ${auth.role})`;
+      const changeSummary = priceChanges.map((change) => `${change.label}: ${change.before.toFixed(2)} -> ${change.after.toFixed(2)}`).join("; ");
+      const targets = owners.length > 0 ? owners.map((owner) => owner.id) : [null];
+      await transaction.notification.createMany({
+        data: targets.map((userId) => ({
+          businessId: auth.businessId,
+          userId,
+          type: "PRODUCT_PRICE_CHANGE",
+          severity: "WARNING",
+          title: "Product price changed",
+          message: `${actor} changed prices for ${updated.name} (${updated.sku}). ${changeSummary}.`,
+          entityType: "Product",
+          entityId: updated.id,
+          dedupeKey: `PRODUCT-PRICE-CHANGE:${updated.id}:${auth.userId}:${Date.now()}:${userId ?? "all"}`,
+        })),
+      });
+    }
     return updated;
   });
   response.json({ data: product });
