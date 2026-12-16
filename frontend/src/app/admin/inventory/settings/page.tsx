@@ -222,7 +222,9 @@ export default function InventorySettingsPage() {
             <div>
               <span className="text-sm tracking-wide text-[#718b79] font-normal">STOCK CONTROL</span>
               <h1 className="text-[25px] leading-[1.2] m-0 tracking-tight font-bold text-[#1a2a22]">Stock Settings</h1>
-              <p className="mt-1 text-sm text-[#87948b]">Manage workflows, transfers, counts, and stock adjustments.</p>
+              <p className="mt-1 text-sm text-[#87948b]">
+                {user.role === "STAFF" ? "Manage stock transfers between branches." : "Manage workflows, transfers, counts, and stock adjustments."}
+              </p>
             </div>
             <Link
               href={user?.role === "STAFF" ? "/staff/inventory" : "/admin/inventory"}
@@ -234,8 +236,8 @@ export default function InventorySettingsPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
 
-            {/* ── Stock Counts (create form) ── */}
-            <section className={sectionClasses}>
+            {user.role === "OWNER" && (
+              <section className={sectionClasses}>
               <div className={sectionHeadClasses}>
                 <div>
                   <h2>Stock counts</h2>
@@ -299,7 +301,8 @@ export default function InventorySettingsPage() {
                   You can view stock, but only the owner or stock manager can change it.
                 </p>
               )}
-            </section>
+              </section>
+            )}
 
             {/* ── Stock Workflows (new transfer form) ── */}
             <section className={sectionClasses}>
@@ -449,8 +452,8 @@ export default function InventorySettingsPage() {
               )}
             </section>
 
-            {/* ── Adjust Stock ── */}
-            <section className={sectionClasses}>
+            {user.role === "OWNER" && (
+              <section className={sectionClasses}>
               <div className={sectionHeadClasses}>
                 <div>
                   <h2>Adjust stock</h2>
@@ -489,7 +492,8 @@ export default function InventorySettingsPage() {
                   Stock adjustments are restricted to inventory managers and owners.
                 </p>
               )}
-            </section>
+              </section>
+            )}
 
             {/* ── Branch Transfers (list) ── */}
             <section className="min-w-0 bg-white border border-line rounded-xl shadow-[0_1px_2px_#24333704] overflow-hidden">
@@ -573,8 +577,8 @@ export default function InventorySettingsPage() {
               </div>
             </section>
 
-            {/* ── Stock counts list (approve / post) ── */}
-            <section className="min-w-0 bg-white border border-line rounded-xl shadow-[0_1px_2px_#24333704] overflow-hidden">
+            {user.role === "OWNER" && (
+              <section className="min-w-0 bg-white border border-line rounded-xl shadow-[0_1px_2px_#24333704] overflow-hidden">
               <div className="flex items-center justify-between gap-4 border-b border-[#edf1ed] px-5 py-4 max-[1000px]:items-start max-[1000px]:flex-col max-[620px]:px-4">
                 <div>
                   <h2 className="m-0 text-base font-semibold text-ink tracking-[-0.2px]">Stock counts</h2>
@@ -653,7 +657,8 @@ export default function InventorySettingsPage() {
                   />
                 )}
               </div>
-            </section>
+              </section>
+            )}
           </div>
         </div>
         <AppSuccessModal message={notice} onClose={() => setNotice("")} title="Stock Action Completed" />
