@@ -19,6 +19,7 @@ import { categoryKeys, getProductCategories } from "@/services/products/category
 type Role = "OWNER" | "STAFF";
 type User = { id: string; name: string; email: string; role: Role; staffAccessRole?: "CASHIER" | "SENIOR_STAFF" | null; branchId?: string | null };
 type Category = { id: string; name: string; subcategories: { id: string; name: string }[] };
+type Branch = { id: string; name: string; isDefault: boolean };
 const canManage = (user: User | null) => user?.role === "OWNER" || (user?.role === "STAFF" && user.staffAccessRole === "SENIOR_STAFF");
 const canSetBottomPrice = (user: User | null) => user?.role === "OWNER" || (user?.role === "STAFF" && user.staffAccessRole === "SENIOR_STAFF");
 
