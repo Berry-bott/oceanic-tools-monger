@@ -451,7 +451,7 @@ productsRouter.post("/import/validate", requireStaffAccess("SENIOR_STAFF"), asyn
     const duplicate = await prisma.product.findFirst({ where: { businessId: auth.businessId, OR: [{ sku: { equals: row.data.sku, mode: "insensitive" as const } }, ...(row.data.barcode ? [{ barcode: { equals: row.data.barcode, mode: "insensitive" as const } }] : [])] }, select: { id: true, name: true, sku: true } });
     const possibleName = await prisma.product.findFirst({ where: { businessId: auth.businessId, normalizedName: normalizeName(row.data.name), state: { not: "ARCHIVED" } }, select: { id: true, name: true, sku: true } });
     const errors = [];
-    if (auth.role !== "OWNER" && row.data.bottomPrice !== undefined) errors.push("Only an owner can set a product bottom price.");
+    if (auth.role !== "OWNER" && auth.staffAccessRole !== "SENIOR_STAFF" && row.data.bottomPrice !== undefined) errors.push("Only an owner or senior staff can set a product bottom price.");
     const category = await prisma.category.findFirst({ where: { businessId: auth.businessId, normalizedName: row.data.category.toLocaleLowerCase("en-NG").normalize("NFKC").replace(/\s+/g, " ") }, select: { id: true } });
     if (!category) errors.push(`Category "${row.data.category}" does not exist. Create it before importing products.`);
     const subcategory = category && row.data.subcategory
@@ -482,7 +482,7 @@ productsRouter.post("/import/commit", requireStaffAccess("SENIOR_STAFF"), async 
   const barcodeSet = new Set<string>();
   const categorySelections: { category: { id: string; name: string }; subcategory: { id: string; name: string } | null }[] = [];
   for (const row of parsed.data.rows) {
-    if (auth.role !== "OWNER" && row.bottomPrice !== undefined) throw new ApiError(403, "Only an owner can set a product bottom price.", "BOTTOM_PRICE_OWNER_ONLY", { sku: row.sku });
+    if (auth.role !== "OWNER" && auth.staffAccessRole !== "SENIOR_STAFF" && row.bottomPrice !== undefined) throw new ApiError(403, "Only an owner or senior staff can set a product bottom price.", "BOTTOM_PRICE_ACCESS_DENIED", { sku: row.sku });
     const bottomPrice = row.bottomPrice ?? row.costPrice;
     if (bottomPrice < row.costPrice || row.sellingPrice < bottomPrice) throw new ApiError(400, "Imported product prices must satisfy cost price ≤ bottom price ≤ selling price.", "INVALID_PRODUCT_PRICE_RANGE", { sku: row.sku });
     if (skuSet.has(row.sku.toLowerCase()) || (row.barcode && barcodeSet.has(row.barcode.toLowerCase()))) throw new ApiError(409, "The import contains repeated SKUs or barcodes.", "DUPLICATE_IMPORT_IDENTIFIER");

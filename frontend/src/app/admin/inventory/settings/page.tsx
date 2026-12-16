@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, Fragment } from "react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { ProductSearchableSelect } from "@/components/ui/product-searchable-select";
 import { statusPill } from "@/lib/ui";
+import { smartSearchMatch } from "@/lib/smart-search";
 import { useCurrentUser } from "@/hooks/queries/use-current-user";
 import { useBranches } from "@/hooks/queries/use-branches";
 import { useProducts } from "@/hooks/queries/use-products";
@@ -20,6 +22,8 @@ import {
   createStockCount,
   createStockTransfer,
   dispatchStockTransfer,
+  getInventorySummary,
+  inventoryKeys,
   postStockCount,
   receiveStockTransferWithLines,
   submitStockCount,
@@ -28,6 +32,7 @@ import {
 type User = { id: string; name: string; email: string; role: string; staffAccessRole?: "CASHIER" | "SENIOR_STAFF" | null; branchId?: string | null };
 type Branch = { id: string; name: string; isDefault: boolean };
 type Product = { id: string; name: string; sku: string; unit?: string };
+type TransferStockSummary = { data: Array<{ productId: string; available: number | string }> };
 type Transfer = {
   id: string;
   reference: string;
@@ -80,9 +85,24 @@ export default function InventorySettingsPage() {
   const [actionError, setActionError] = useState("");
   const [receivingTransferId, setReceivingTransferId] = useState("");
   const [selectedAdjustmentProductId, setSelectedAdjustmentProductId] = useState("");
+  const [transferSourceBranchId, setTransferSourceBranchId] = useState("");
+  const [transferDestinationBranchId, setTransferDestinationBranchId] = useState("");
+  const [transferProductSearch, setTransferProductSearch] = useState("");
+  const [selectedTransferProducts, setSelectedTransferProducts] = useState<Record<string, string>>({});
+  const transferStockQuery = useQuery({
+    queryKey: inventoryKeys.summary(transferSourceBranchId),
+    queryFn: () => getInventorySummary<TransferStockSummary>(transferSourceBranchId),
+    enabled: Boolean(user && transferSourceBranchId),
+  });
 
   const transfers = (inventoryQuery.data?.transfers ?? []) as Transfer[];
   const counts = (inventoryQuery.data?.counts ?? []) as Count[];
+  const availableByProduct = new Map(
+    (transferStockQuery.data?.data ?? []).map((row) => [row.productId, Number(row.available)]),
+  );
+  const transferProducts = products.filter((product) =>
+    smartSearchMatch([product.name, product.sku], transferProductSearch),
+  );
 
   if (!user) return <AdminPageSkeleton />;
 
@@ -95,8 +115,10 @@ export default function InventorySettingsPage() {
     try {
       await workflowMutation.mutateAsync(request);
       setNotice(successMessage);
+      return true;
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "The inventory action failed.");
+      return false;
     } finally {
       setBusy("");
     }
@@ -104,14 +126,29 @@ export default function InventorySettingsPage() {
 
   async function createTransfer(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    await action("create-transfer", () =>
+    const lines = Object.entries(selectedTransferProducts).map(([productId, quantity]) => ({
+      productId,
+      quantity: Number(quantity),
+    }));
+    const invalidLine = lines.find((line) => {
+      const available = availableByProduct.get(line.productId) ?? 0;
+      return !Number.isFinite(line.quantity) || line.quantity <= 0 || line.quantity > available;
+    });
+    if (!lines.length || invalidLine) {
+      setActionError(!lines.length
+        ? "Select at least one product to transfer."
+        : "Enter a valid quantity that does not exceed available stock for each selected product.");
+      return;
+    }
+    const succeeded = await action("create-transfer", () =>
       createStockTransfer({
-        sourceBranchId: form.get("source"),
-        destinationBranchId: form.get("destination"),
-        lines: [{ productId: form.get("product"), quantity: Number(form.get("quantity")) }],
+        sourceBranchId: transferSourceBranchId,
+        destinationBranchId: transferDestinationBranchId,
+        lines,
       }),
+      "Stock transfer created successfully.",
     );
+    if (succeeded) setSelectedTransferProducts({});
   }
 
   async function createCount(event: React.FormEvent<HTMLFormElement>) {
@@ -161,7 +198,7 @@ export default function InventorySettingsPage() {
   }
 
   const formClasses =
-    "grid gap-3 rounded-lg border border-[#edf1ed] bg-[#fafcfb] p-3 [&>strong]:text-sm [&>strong]:font-semibold [&>strong]:text-[#43544a] [&_input]:h-10 [&_input]:min-w-0 [&_input]:rounded-md [&_input]:border [&_input]:border-[#dce5de] [&_input]:bg-white [&_input]:px-3 [&_input]:text-sm [&_input]:text-[#45564b] [&_input]:outline-none [&_input]:placeholder:text-[#9aa69e] [&_input:focus]:border-[#8aab91] [&_input:focus]:ring-2 [&_input:focus]:ring-[#e5efe7] [&_select]:h-10 [&_select]:min-w-0 [&_select]:rounded-md [&_select]:border [&_select]:border-[#dce5de] [&_select]:bg-white [&_select]:px-3 [&_select]:text-sm [&_select]:text-[#45564b] [&_select:focus]:border-[#8aab91]";
+    "grid gap-3 rounded-lg border border-[#edf1ed] bg-[#fafcfb] p-3 [&>strong]:text-sm [&>strong]:font-semibold [&>strong]:text-[#43544a] [&_input]:h-10 [&_input]:min-w-0 [&_input]:rounded-md [&_input]:border [&_input]:border-[#dce5de] [&_input]:bg-white [&_input]:p-[5px] [&_input]:text-sm [&_input]:text-[#45564b] [&_input]:outline-none [&_input]:placeholder:text-[#9aa69e] [&_input:focus]:border-[#8aab91] [&_input:focus]:ring-2 [&_input:focus]:ring-[#e5efe7] [&_select]:h-10 [&_select]:min-w-0 [&_select]:rounded-md [&_select]:border [&_select]:border-[#dce5de] [&_select]:bg-white [&_select]:px-3 [&_select]:text-sm [&_select]:text-[#45564b] [&_select:focus]:border-[#8aab91]";
 
   const sectionClasses =
     "min-w-0 rounded-xl border border-[#e5ebe6] bg-white p-4 shadow-[0_2px_8px_rgba(32,52,40,0.04)] min-[1500px]:p-5 max-[620px]:p-3 [&_select]:[font:inherit] [&_input]:[font:inherit]";
@@ -276,30 +313,133 @@ export default function InventorySettingsPage() {
                 <form className={formClasses} onSubmit={(event) => void createTransfer(event)}>
                   <strong>New transfer</strong>
                   <div className="grid grid-cols-2 gap-3 max-[620px]:grid-cols-1">
-                    <select name="source" required aria-label="Source branch">
+                    <select
+                      name="source"
+                      required
+                      aria-label="Source branch"
+                      value={transferSourceBranchId}
+                      onChange={(event) => {
+                        setTransferSourceBranchId(event.target.value);
+                        setSelectedTransferProducts({});
+                      }}
+                    >
                       <option value="">From branch</option>
-                      {branches.map((b) => (
+                      {(user.role === "STAFF" && user.branchId
+                        ? branches.filter((branch) => branch.id === user.branchId)
+                        : branches
+                      ).map((b) => (
                         <option value={b.id} key={b.id}>{b.name}</option>
                       ))}
                     </select>
-                    <select name="destination" required aria-label="Destination branch">
+                    <select
+                      name="destination"
+                      required
+                      aria-label="Destination branch"
+                      value={transferDestinationBranchId}
+                      onChange={(event) => setTransferDestinationBranchId(event.target.value)}
+                    >
                       <option value="">To branch</option>
                       {branches.map((b) => (
-                        <option value={b.id} key={b.id}>{b.name}</option>
+                        <option value={b.id} key={b.id} disabled={b.id === transferSourceBranchId}>{b.name}</option>
                       ))}
                     </select>
                   </div>
-                  <select name="product" required defaultValue="">
-                    <option value="" disabled>Select product</option>
-                    {products.map((p) => (
-                      <option value={p.id} key={p.id}>{p.name} {p.sku}</option>
-                    ))}
-                  </select>
-                  <div className="grid grid-cols-2 gap-3 max-[620px]:grid-cols-1">
-                    <input name="quantity" type="number" min="0.01" step="0.01" required placeholder="Quantity" />
-                    <button className={btnPrimary} disabled={busy === "create-transfer"}>
-                      {busy === "create-transfer" ? "Creating…" : "Create transfer"}
-                    </button>
+                  <div className="grid gap-2">
+                    <input
+                      type="search"
+                      value={transferProductSearch}
+                      onChange={(event) => setTransferProductSearch(event.target.value)}
+                      placeholder="Search products to transfer"
+                      aria-label="Search transfer products"
+                      className="h-10 rounded-md border border-[#dce5de] bg-white px-3 text-sm text-[#45564b] focus:border-[#8aab91] focus:outline-none"
+                    />
+                    {!transferSourceBranchId ? (
+                      <p className="m-0 rounded-md bg-canvas p-3 text-sm text-muted">Choose a source branch to see available stock.</p>
+                    ) : transferStockQuery.isFetching ? (
+                      <p className="m-0 rounded-md bg-canvas p-3 text-sm text-muted">Loading source branch stock…</p>
+                    ) : transferStockQuery.isError ? (
+                      <p className="m-0 rounded-md bg-canvas p-3 text-sm text-red-700">
+                        {transferStockQuery.error instanceof Error ? transferStockQuery.error.message : "Source branch stock could not be loaded."}
+                      </p>
+                    ) : (
+                      <div className="max-h-72 overflow-y-auto rounded-md border border-[#dce5de]">
+                        {transferProducts.map((product) => {
+                          const available = availableByProduct.get(product.id) ?? 0;
+                          const selected = Object.prototype.hasOwnProperty.call(selectedTransferProducts, product.id);
+                          return (
+                            <div key={product.id} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-[#edf1ed] px-3 py-2 last:border-b-0 max-[620px]:grid-cols-[minmax(0,1fr)_auto]">
+                              <label className="flex min-w-0 items-center gap-2 text-sm text-[#3c4d42]">
+                                <input
+                                  type="checkbox"
+                                  checked={selected}
+                                  disabled={available <= 0}
+                                  className="!h-5 !w-5 !min-w-0 !p-0 !m-0 shrink-0 appearance-auto accent-[#4e805a]"
+                                  onChange={(event) => {
+                                    const checked = event.currentTarget.checked;
+                                    setSelectedTransferProducts((current) => {
+                                      const next = { ...current };
+                                      if (checked) {
+                                        next[product.id] = String(Math.min(1, available));
+                                      } else {
+                                        delete next[product.id];
+                                      }
+                                      return next;
+                                    });
+                                  }}
+                                  aria-label={`Select ${product.name} for transfer`}
+                                />
+                                <span className="min-w-0 truncate" title={`${product.name} (${product.sku})`}>
+                                  {product.name} <span className="text-xs text-muted">{product.sku}</span>
+                                </span>
+                              </label>
+                              <span className="text-xs text-muted max-[620px]:text-right">
+                                Available: {fmt(available)} {product.unit ?? ""}
+                              </span>
+                              {selected ? (
+                                <input
+                                  type="number"
+                                  min="0.001"
+                                  max={available}
+                                  step="0.001"
+                                  required
+                                  value={selectedTransferProducts[product.id]}
+                                  onChange={(event) => setSelectedTransferProducts((current) => ({
+                                    ...current,
+                                    [product.id]: event.target.value,
+                                  }))}
+                                  aria-label={`Quantity of ${product.name} to transfer`}
+                                  className="h-10 w-28 rounded-md border border-line bg-white px-2 text-sm max-[620px]:col-span-2 max-[620px]:w-full"
+                                />
+                              ) : (
+                                <span className="w-28 max-[620px]:hidden" />
+                              )}
+                            </div>
+                          );
+                        })}
+                        {!transferProducts.length && (
+                          <p className="m-0 p-3 text-sm text-muted">No matching products found.</p>
+                        )}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-xs text-muted">
+                        {Object.keys(selectedTransferProducts).length} product(s) selected
+                      </span>
+                      <button
+                        className={btnPrimary}
+                        disabled={
+                          busy === "create-transfer" ||
+                          !transferSourceBranchId ||
+                          !transferDestinationBranchId ||
+                          transferSourceBranchId === transferDestinationBranchId ||
+                          !Object.keys(selectedTransferProducts).length ||
+                          transferStockQuery.isFetching ||
+                          transferStockQuery.isError
+                        }
+                      >
+                        {busy === "create-transfer" ? "Creating…" : "Create transfer"}
+                      </button>
+                    </div>
                   </div>
                 </form>
               ) : (

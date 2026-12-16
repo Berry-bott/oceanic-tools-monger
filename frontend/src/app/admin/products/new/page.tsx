@@ -18,8 +18,9 @@ import { categoryKeys, getProductCategories } from "@/services/products/category
 
 type Role = "OWNER" | "STAFF";
 type User = { id: string; name: string; email: string; role: Role; staffAccessRole?: "CASHIER" | "SENIOR_STAFF" | null; branchId?: string | null };
-type Branch = { id: string; name: string; isDefault: boolean };
+type Category = { id: string; name: string; subcategories: { id: string; name: string }[] };
 const canManage = (user: User | null) => user?.role === "OWNER" || (user?.role === "STAFF" && user.staffAccessRole === "SENIOR_STAFF");
+const canSetBottomPrice = (user: User | null) => user?.role === "OWNER" || (user?.role === "STAFF" && user.staffAccessRole === "SENIOR_STAFF");
 
 const fieldClass = "grid gap-2 text-sm text-[#536159]";
 const inputClass = "h-11 w-full rounded-lg border border-[#dfe6e0] bg-white px-3 text-sm text-[#34413a] outline-none placeholder:text-[#aab3ac] focus:border-[#6e9e7d] focus:ring-4 focus:ring-[#eaf3ec]";
@@ -172,7 +173,7 @@ export default function NewProductPage() {
           categoryId: selectedCategoryId,
           subcategoryId: selectedSubcategoryId || undefined,
           sellingPrice: form.get("sellingPrice"),
-          bottomPrice: user?.role === "OWNER" ? form.get("bottomPrice") : undefined,
+          bottomPrice: canSetBottomPrice(user) ? form.get("bottomPrice") : undefined,
           costPrice: form.get("costPrice"),
           unit: form.get("unit"),
           reorderLevel: form.get("reorderLevel"),
@@ -338,9 +339,9 @@ export default function NewProductPage() {
                 Selling price (NGN)
                 <input className={inputClass} name="sellingPrice" type="number" min="0" step="0.01" required placeholder="0.00" />
               </label>
-              {user?.role === "OWNER" && <label className={fieldClass}>
+              {canSetBottomPrice(user) && <label className={fieldClass}>
                 Bottom price (NGN)
-                <input className={inputClass} name="bottomPrice" type="number" min="0" step="0.01" required placeholder="Minimum staff selling price" />
+                <input className={inputClass} name="bottomPrice" type="number" min="0" step="0.01" required placeholder="Minimum selling price (staff cannot sell below this)" />
               </label>}
               <label className={fieldClass}>
                 Cost price (NGN)

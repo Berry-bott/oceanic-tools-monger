@@ -327,14 +327,16 @@ export default function InventoryPage() {
             </article>
           </section>
 
-          <div className="flex justify-end mb-6">
-            <Link
-              href={user?.role === "STAFF" ? "/staff/inventory/settings" : "/admin/inventory/settings"}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-dark transition-colors animate-pulse"
-            >
-              Stock Settings
-            </Link>
-          </div>
+          {user.role === "OWNER" && (
+            <div className="flex justify-end mb-6">
+              <Link
+                href="/admin/inventory/settings"
+                className="inline-flex items-center gap-2 px-4 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-dark transition-colors animate-pulse"
+              >
+                Stock Settings
+              </Link>
+            </div>
+          )}
 
           <section className="min-w-0 bg-white border border-line rounded-xl p-[15px] shadow-[0_1px_2px_#24333704] min-[1500px]:p-[17px] max-[620px]:p-3 p-0 overflow-hidden mb-3">
               <div className="grid gap-3 border-b border-[#edf1ed] px-5 py-4 max-[620px]:px-4">

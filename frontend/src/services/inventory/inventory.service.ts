@@ -3,7 +3,13 @@ import { apiRequest } from "@/lib/api";
 export const inventoryKeys = {
   all: ["inventory"] as const,
   overview: (branchId: string) => [...inventoryKeys.all, "overview", branchId] as const,
+  summary: (branchId: string) => [...inventoryKeys.all, "summary", branchId] as const,
 };
+
+export async function getInventorySummary<Summary>(branchId: string) {
+  const suffix = branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";
+  return apiRequest<Summary>(`/inventory/summary${suffix}`);
+}
 
 export async function getInventoryOverview<Summary, Movement, Transfer, Count, Lot>(branchId: string) {
   const branchQuery = branchId ? `branchId=${encodeURIComponent(branchId)}` : "";
