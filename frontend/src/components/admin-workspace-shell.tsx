@@ -14,12 +14,14 @@ import { signOut } from "@/services/auth/auth.service";
 import { usePosCartStore } from "@/stores/pos-cart.store";
 import { useBranchStore } from "@/stores/branch.store";
 import { useCurrentUser } from "@/hooks/queries/use-current-user";
+import { useBranches } from "@/hooks/queries/use-branches";
 import { AdminPageEntrance } from "@/components/admin-motion";
 import { AdminEmptyState } from "@/components/admin-empty-state";
 
 const navigation: { section: string; label: string; href: string; access?: "owner" | "senior" | "staff"; icon: string }[] = [
   { section: "Sell", label: "Overview", href: "/admin", access: "owner", icon: "home" },
   { section: "Sell", label: "Point of sale", href: "/admin/sales", access: "staff", icon: "sales" },
+  { section: "Sell", label: "Receipt queue", href: "/admin/receipts", access: "staff", icon: "sales" },
   { section: "Sell", label: "Installments", href: "/admin/sales/installments", access: "senior", icon: "installments" },
   { section: "Sell", label: "Returns", href: "/admin/sales/returns", access: "senior", icon: "sales" },
   { section: "Inventory", label: "Products", href: "/admin/products", access: "senior", icon: "products" },
@@ -36,6 +38,7 @@ const navigation: { section: string; label: string; href: string; access?: "owne
   { section: "Manage", label: "Staff", href: "/admin/staff", access: "owner", icon: "settings" },
   { section: "Manage", label: "Audit history", href: "/admin/audit-logs", access: "owner", icon: "settings" },
   { section: "Manage", label: "Settings", href: "/admin/settings", access: "owner", icon: "settings" },
+  { section: "Manage", label: "Hardware & printing", href: "/admin/printing", access: "owner", icon: "settings" },
   { section: "Manage", label: "Change password", href: "/admin/change-password", access: "owner", icon: "lock" },
 ];
 
@@ -44,9 +47,15 @@ export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const currentUserQuery = useCurrentUser();
+  const branchesQuery = useBranches<{ id: string; name: string; isDefault: boolean }>(Boolean(currentUserQuery.data?.user));
+  const selectedBranchId = useBranchStore((state) => state.selectedBranchId);
+  const branchSelectionInitialized = useBranchStore((state) => state.branchSelectionInitialized);
+  const setSelectedBranchId = useBranchStore((state) => state.setSelectedBranchId);
+  const initializeBranchSelection = useBranchStore((state) => state.initializeBranchSelection);
+  const branches = branchesQuery.data?.data ?? [];
   const onlineReturnBadgeQuery = useQuery({
-    queryKey: ["online-orders", "return-count"],
-    queryFn: () => apiRequest<{ data: { count: number } }>("/online-orders/return-count"),
+    queryKey: ["online-orders", "return-count", selectedBranchId],
+    queryFn: () => apiRequest<{ data: { count: number } }>(`/online-orders/return-count${selectedBranchId ? `?branchId=${encodeURIComponent(selectedBranchId)}` : ""}`),
     enabled: currentUserQuery.data?.user.role === "OWNER" || (currentUserQuery.data?.user.role === "STAFF" && currentUserQuery.data.user.staffAccessRole === "SENIOR_STAFF"),
     staleTime: 30_000,
     refetchInterval: 60_000,
@@ -60,8 +69,8 @@ export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
     refetchInterval: 5 * 60_000,
   });
   const stockAlertsQuery = useQuery({
-    queryKey: ["inventory", "sidebar-alert-count"],
-    queryFn: () => apiRequest<{ summary: { lowStockCount: number; outOfStockCount: number } }>("/inventory/summary"),
+    queryKey: ["inventory", "sidebar-alert-count", selectedBranchId],
+    queryFn: () => apiRequest<{ summary: { lowStockCount: number; outOfStockCount: number } }>(`/inventory/summary${selectedBranchId ? `?branchId=${encodeURIComponent(selectedBranchId)}` : ""}`),
     enabled: currentUserQuery.data?.user.role === "OWNER" || (currentUserQuery.data?.user.role === "STAFF" && currentUserQuery.data.user.staffAccessRole === "SENIOR_STAFF"),
     staleTime: 60_000,
     refetchInterval: 5 * 60_000,
@@ -72,6 +81,17 @@ export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
   const isStaff = user?.role === "STAFF";
   const isOwner = user?.role === "OWNER";
   const isSenior = user?.staffAccessRole === "SENIOR_STAFF";
+
+  useEffect(() => {
+    if (!user || !branches.length) return;
+    if (user.role === "STAFF") {
+      if (user.branchId && selectedBranchId !== user.branchId) setSelectedBranchId(user.branchId);
+      return;
+    }
+    if (!branchSelectionInitialized) {
+      initializeBranchSelection(branches.find((branch) => branch.isDefault)?.id ?? branches[0].id);
+    }
+  }, [user, branches, selectedBranchId, branchSelectionInitialized, setSelectedBranchId, initializeBranchSelection]);
   const visibleNavigation = navigation.filter((item) => item.access === "owner" ? isOwner : item.access === "senior" ? isOwner || isSenior : item.access === "staff" ? isOwner || isStaff : true);
   const navigationSections = Array.from(new Set(visibleNavigation.map((item) => item.section)));
   const homeHref = isStaff ? "/staff/sales" : "/admin";
@@ -224,6 +244,7 @@ export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-2 text-sm text-muted">
             <span className="hidden sm:inline">Workspace</span><span className="hidden text-[#abb3ae] sm:inline">/</span>
             <strong className="font-medium text-[#3d4c44]">{current.label}</strong>
+            <span className="rounded-full bg-[#edf5ef] px-2.5 py-1 text-xs font-medium text-brand">{branches.find((branch) => branch.id === selectedBranchId)?.name ?? "Select shop in Overview"}</span>
           </div>
           </div>
           <div className="flex items-center gap-3 sm:gap-4">

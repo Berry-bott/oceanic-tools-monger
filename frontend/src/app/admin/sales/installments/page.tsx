@@ -3,7 +3,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBranches } from "@/hooks/queries/use-branches";
+import { useBranchStore } from "@/stores/branch.store";
 import { useCustomers } from "@/hooks/queries/use-customers";
 import { useCurrentUser } from "@/hooks/queries/use-current-user";
 import { useProducts } from "@/hooks/queries/use-products";
@@ -23,7 +23,6 @@ import {
   recordInstallmentPayment,
 } from "@/services/sales/installment.service";
 
-type Branch = { id: string; name: string; isDefault: boolean };
 type Customer = { id: string; name: string; phone?: string | null; email?: string | null; isActive: boolean; emailRemindersAllowed: boolean; smsRemindersAllowed: boolean };
 type InstallmentPayment = { id: string; amount: string | number; refundedAmount: string | number; payment: { id: string; method: string; reference: string; paidAt: string | null } };
 type Installment = { id: string; sequence: number; amount: string | number; paidAmount: string | number; dueAt: string; status: string; payments: InstallmentPayment[] };
@@ -52,11 +51,10 @@ export default function InstallmentsPage() {
   const queryClient = useQueryClient();
   const userQuery = useCurrentUser();
   const user = userQuery.data?.user;
-  const branchesQuery = useBranches<Branch>(Boolean(user));
+  const branchId = useBranchStore((state) => state.selectedBranchId);
   const customersQuery = useCustomers<Customer>("");
-  const productsQuery = useProducts("");
-  const agreementsQuery = useQuery({ queryKey: installmentKeys.all, queryFn: () => getInstallmentAgreements<Agreement>(), enabled: Boolean(user), staleTime: 30_000 });
-  const branches = branchesQuery.data?.data ?? [];
+  const productsQuery = useProducts("", undefined, branchId, Boolean(user && branchId));
+  const agreementsQuery = useQuery({ queryKey: installmentKeys.list(branchId), queryFn: () => getInstallmentAgreements<Agreement>(branchId), enabled: Boolean(user && branchId), staleTime: 30_000 });
   const customers = (customersQuery.data?.data ?? []).filter((customer) => customer.isActive);
   const products = (productsQuery.data?.data ?? []).filter((product) => product.state === "ACTIVE");
   const agreements = agreementsQuery.data?.data ?? [];
@@ -73,7 +71,6 @@ export default function InstallmentsPage() {
   const [newCustomerType, setNewCustomerType] = useState<"PERSONAL" | "COMPANY">("PERSONAL");
   const [customerError, setCustomerError] = useState("");
   const [agreementSearch, setAgreementSearch] = useState("");
-  const [branchFilter, setBranchFilter] = useState("");
   const [dueFrom, setDueFrom] = useState("");
   const [dueTo, setDueTo] = useState("");
   const selectedCustomer = customers.find((customer) => customer.id === customerId);
@@ -94,13 +91,12 @@ export default function InstallmentsPage() {
       ],
       agreementSearch
     );
-    const matchesBranch = !branchFilter || agreement.branch.id === branchFilter;
     const matchesDueDate = (!dueFrom && !dueTo) || agreement.installments.some((installment) => {
       if (number(installment.paidAmount) >= number(installment.amount) || installment.status === "CANCELLED") return false;
       const dueDate = installment.dueAt.slice(0, 10);
       return (!dueFrom || dueDate >= dueFrom) && (!dueTo || dueDate <= dueTo);
     });
-    return matchesStatus && matchesSearch && matchesBranch && matchesDueDate;
+    return matchesStatus && matchesSearch && matchesDueDate;
   });
   const selectedProducts = useMemo(() => new Set(lines.map((line) => line.productId).filter(Boolean)), [lines]);
 
@@ -118,8 +114,8 @@ export default function InstallmentsPage() {
 
   async function submitAgreement(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!customers.length || !branches.length || !products.length) {
-      setError("To create an installment plan, you need an active customer, a branch, and at least one active product. Add or activate the missing records, then try again.");
+    if (!customers.length || !branchId || !products.length) {
+      setError("To create an installment plan, choose a shop from Overview and make sure there is an active customer and product.");
       return;
     }
     setBusy(true);
@@ -235,12 +231,12 @@ export default function InstallmentsPage() {
           <button type="button" aria-label="Close dialog" disabled={busy} className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-[10px] border border-[#e0e7e1] bg-white text-[#75827a] hover:bg-[#f8faf8] disabled:cursor-wait disabled:opacity-50" onClick={closeCreateAgreement}><AdminUiIcon name="close" size={15} /></button>
         </div>
         <div className="grid gap-5 p-5 sm:p-7">
-        {(customersQuery.isLoading || branchesQuery.isLoading || productsQuery.isLoading) && <p role="status" aria-busy="true" className="m-0 animate-pulse rounded-lg border border-[#e5ebe6] bg-[#f7f9f7] p-3 text-sm text-[#536159]">Loading customers, branches and products...</p>}
-        {(customersQuery.isError || branchesQuery.isError || productsQuery.isError) && <div role="alert" className="rounded-lg border border-[#f0d7d2] bg-[#fff5f2] p-3 text-sm text-[#a5554a]">Some setup data could not be loaded. Close and reopen the form after checking your connection, or refresh the page.</div>}
-        {!customersQuery.isLoading && !branchesQuery.isLoading && !productsQuery.isLoading && (!customers.length || !branches.length || !products.length) && <div role="status" className="rounded-lg border border-[#f0e2c7] bg-[#fff9ed] p-3 text-sm text-[#856b3d]">
-          You need at least one active customer, one branch and one active product to create a plan.
+        {(customersQuery.isLoading || productsQuery.isLoading) && <p role="status" aria-busy="true" className="m-0 animate-pulse rounded-lg border border-[#e5ebe6] bg-[#f7f9f7] p-3 text-sm text-[#536159]">Loading customers and products...</p>}
+        {(customersQuery.isError || productsQuery.isError) && <div role="alert" className="rounded-lg border border-[#f0d7d2] bg-[#fff5f2] p-3 text-sm text-[#a5554a]">Some setup data could not be loaded. Close and reopen the form after checking your connection, or refresh the page.</div>}
+        {!customersQuery.isLoading && !productsQuery.isLoading && (!customers.length || !branchId || !products.length) && <div role="status" className="rounded-lg border border-[#f0e2c7] bg-[#fff9ed] p-3 text-sm text-[#856b3d]">
+          Choose a shop from Overview and make sure there is at least one active customer and product to create a plan.
           {!customers.length && <span className="mt-1 block">Add or activate a customer.</span>}
-          {!branches.length && <span className="mt-1 block">Set up a branch.</span>}
+          {!branchId && <span className="mt-1 block">Choose a shop from Overview.</span>}
           {!products.length && <span className="mt-1 block">Add or activate a product.</span>}
         </div>}
         <form onSubmit={(event) => void submitAgreement(event)} className="grid gap-5">
@@ -248,7 +244,7 @@ export default function InstallmentsPage() {
             <div><h3 className="m-0 text-sm font-semibold text-[#35453b]">Customer and schedule</h3><p className="mb-0 mt-1 text-xs text-[#829087]">Set who the plan is for and when payments are due.</p></div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid gap-1.5"><span className="text-sm text-[#536159]">Customer</span><div className="flex min-w-0 gap-2"><select aria-label="Customer" className={`${inputClass} min-w-0 flex-1`} required={customers.length > 0} name="customerId" value={customerId} onChange={(event) => setCustomerId(event.target.value)}><option value="" disabled>Select customer</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ` - ${customer.phone}` : ""}</option>)}</select><button type="button" className={secondaryButton} onClick={() => { setCustomerError(""); setNewCustomerType("PERSONAL"); setCreateCustomerOpen(true); }}><AdminUiIcon name="plus" size={15} />Add customer</button></div></div>
-            <label className={labelClass}>Branch<select className={inputClass} required={branches.length > 0} name="branchId" defaultValue={user.role === "STAFF" ? user.branchId ?? "" : branches.find((branch) => branch.isDefault)?.id ?? ""} disabled={user.role === "STAFF"}><option value="" disabled>Select branch</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select>{user.role === "STAFF" && <input type="hidden" name="branchId" value={user.branchId ?? ""} />}</label>
+            <input type="hidden" name="branchId" value={branchId} />
             <label className={labelClass}>Number of payments<select className={inputClass} name="count" defaultValue="3">{Array.from({ length: 23 }, (_, index) => index + 2).map((count) => <option key={count} value={count}>{count} payments</option>)}</select></label>
             <label className={labelClass}>Payment frequency<select className={inputClass} name="frequency" defaultValue="MONTHLY"><option value="WEEKLY">Weekly</option><option value="MONTHLY">Monthly</option></select></label>
             <label className={`${labelClass} sm:col-span-2`}>First payment due<input className={inputClass} type="date" name="firstDueAt" required min={new Date().toISOString().slice(0, 10)} defaultValue={new Date(new Date().getTime() + 30 * 86_400_000).toISOString().slice(0, 10)} /></label>
@@ -291,12 +287,11 @@ export default function InstallmentsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#edf1ed] p-4"><div><h2 className="m-0 text-base font-semibold text-[#26372d]">Customer agreements</h2><p className="mb-0 mt-1 text-sm text-[#75827a]">Record payments, extend a deadline or cancel and refund an unpaid plan.</p></div><div className="flex flex-wrap gap-1 rounded-[10px] bg-[#f3f5f3] p-1" role="group" aria-label="Filter payment plans">{(["ALL", "ACTIVE", "OVERDUE", "COMPLETED", "CANCELLED"] as AgreementFilter[]).map((filter) => <button key={filter} type="button" aria-pressed={agreementFilter === filter} onClick={() => setAgreementFilter(filter)} className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-medium transition-colors ${agreementFilter === filter ? "bg-white text-brand shadow-sm" : "text-[#75827a] hover:text-[#26372d]"}`}>{filter === "ALL" ? "All" : filter === "OVERDUE" ? "Overdue" : filter[0] + filter.slice(1).toLowerCase()}</button>)}</div></div>
         <div className="grid gap-3 border-b border-[#edf1ed] p-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className={labelClass}>Search agreements<input className={inputClass} type="search" value={agreementSearch} onChange={(event) => setAgreementSearch(event.target.value)} placeholder="Number, customer, phone or item" /></label>
-          <label className={labelClass}>Branch<select className={inputClass} value={branchFilter} onChange={(event) => setBranchFilter(event.target.value)}><option value="">All branches</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
           <label className={labelClass}>Due from<input className={inputClass} type="date" value={dueFrom} max={dueTo || undefined} onChange={(event) => setDueFrom(event.target.value)} /></label>
           <label className={labelClass}>Due to<input className={inputClass} type="date" value={dueTo} min={dueFrom || undefined} onChange={(event) => setDueTo(event.target.value)} /></label>
           <div className="flex items-end justify-between gap-3 sm:col-span-2 xl:col-span-4">
             <p className="m-0 text-xs text-[#829087]" aria-live="polite">Showing {visibleAgreements.length} of {agreements.length} agreements</p>
-            {(agreementSearch || branchFilter || dueFrom || dueTo || agreementFilter !== "ALL") && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-sm font-medium text-brand hover:underline" onClick={() => { setAgreementSearch(""); setBranchFilter(""); setDueFrom(""); setDueTo(""); setAgreementFilter("ALL"); }}>Clear filters</button>}
+            {(agreementSearch || dueFrom || dueTo || agreementFilter !== "ALL") && <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-sm font-medium text-brand hover:underline" onClick={() => { setAgreementSearch(""); setDueFrom(""); setDueTo(""); setAgreementFilter("ALL"); }}>Clear filters</button>}
           </div>
         </div>
         <div className="overflow-x-auto"><table className="w-full min-w-[1000px] border-collapse text-left text-sm">

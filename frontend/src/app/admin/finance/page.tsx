@@ -6,7 +6,7 @@ import { DashboardSummaryCard } from "@/components/admin-dashboard-widgets";
 import { AdminPageSkeleton } from "@/components/admin-loading-skeleton";
 import { useFinanceOverview } from "@/hooks/queries/use-finance-overview";
 import { useCurrentUser } from "@/hooks/queries/use-current-user";
-import { useBranches } from "@/hooks/queries/use-branches";
+import { useBranchStore } from "@/stores/branch.store";
 import {
   useCreateJournalEntry,
   usePaySupplierInvoice,
@@ -15,7 +15,6 @@ import {
 } from "@/hooks/mutations/use-finance-mutations";
 
 type User = { id: string; name: string; email: string; role: string };
-type Branch = { id: string; name: string };
 type Account = {
   id: string;
   code: string;
@@ -99,12 +98,12 @@ const date = (value: string) =>
 export default function FinancePage() {
   const currentUserQuery = useCurrentUser();
   const user = currentUserQuery.data?.user as User | undefined;
-  const branchQuery = useBranches<Branch>();
-  const branches = branchQuery.data?.data ?? [];
+  const branchId = useBranchStore((state) => state.selectedBranchId);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const financeQuery = useFinanceOverview<Expense, Invoice, PL, BalanceSheet, Account, Journal>(
+    branchId,
     financeRoles(user?.role),
   );
   const recordExpenseMutation = useRecordExpense();
@@ -122,9 +121,7 @@ export default function FinancePage() {
     ? financeQuery.error.message
     : financeQuery.isError
       ? "Finance data could not be loaded."
-      : branchQuery.error instanceof Error
-        ? branchQuery.error.message
-        : "");
+      : "");
 
   const reload = useCallback(async () => {
     setError("");
@@ -144,7 +141,7 @@ export default function FinancePage() {
         amount: Number(form.get("amount")),
         method: form.get("method"),
         reference: form.get("reference"),
-        branchId: form.get("branchId") || undefined,
+        branchId,
         incurredAt: form.get("incurredAt") || undefined,
       });
       setNotice("Expense recorded and posted to the ledger.");
@@ -533,15 +530,7 @@ export default function FinancePage() {
                   </div>
                   <div className="grid grid-cols-2 gap-3 max-[620px]:grid-cols-1">
                     <label className="grid gap-1.5 text-[#536159] font-normal text-sm [&_input]:h-[39px] [&_input]:border border-[#dfe6e0] [&_input]:rounded-md [&_input]:px-2.5 [&_input]:text-[#34413a] [&_input]:[outline:0] [&_input]:bg-white [&_input]:text-sm [&_input:focus]:[border-color:#6e9e7d] [&_input:focus]:shadow-[0_0_0_3px_#eaf3ec] [&_input::placeholder]:text-[#aab3ac] [&_select]:h-[39px] [&_select]:border border-[#dfe6e0] [&_select]:rounded-md [&_select]:px-2.5 [&_select]:text-[#34413a] [&_select]:bg-white [&_select]:text-sm">
-                      Branch
-                      <select name="branchId">
-                        <option value="">Business-wide</option>
-                        {branches.map((branch) => (
-                          <option key={branch.id} value={branch.id}>
-                            {branch.name}
-                          </option>
-                        ))}
-                      </select>
+                      <input type="hidden" name="branchId" value={branchId} />
                     </label>
                     <label className="grid gap-1.5 text-[#536159] font-normal text-sm [&_input]:h-[39px] [&_input]:border border-[#dfe6e0] [&_input]:rounded-md [&_input]:px-2.5 [&_input]:text-[#34413a] [&_input]:[outline:0] [&_input]:bg-white [&_input]:text-sm [&_input:focus]:[border-color:#6e9e7d] [&_input:focus]:shadow-[0_0_0_3px_#eaf3ec] [&_input::placeholder]:text-[#aab3ac] [&_select]:h-[39px] [&_select]:border border-[#dfe6e0] [&_select]:rounded-md [&_select]:px-2.5 [&_select]:text-[#34413a] [&_select]:bg-white [&_select]:text-sm">
                       Expense date

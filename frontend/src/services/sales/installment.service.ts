@@ -1,9 +1,9 @@
 import { apiRequest } from "@/lib/api";
 
-export const installmentKeys = { all: ["installments"] as const };
+export const installmentKeys = { all: ["installments"] as const, list: (branchId?: string) => [...installmentKeys.all, branchId ?? "all-branches"] as const };
 
-export function getInstallmentAgreements<Agreement>() {
-  return apiRequest<{ data: Agreement[] }>("/installments");
+export function getInstallmentAgreements<Agreement>(branchId?: string) {
+  return apiRequest<{ data: Agreement[] }>(`/installments${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ""}`);
 }
 
 export function createInstallmentAgreement(input: Record<string, unknown>) {

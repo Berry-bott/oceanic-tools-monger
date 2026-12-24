@@ -4,7 +4,6 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { statusPill } from "@/lib/ui";
 import { useCurrentUser } from "@/hooks/queries/use-current-user";
-import { useBranches } from "@/hooks/queries/use-branches";
 import { useProducts } from "@/hooks/queries/use-products";
 import { useInventoryOverview } from "@/hooks/queries/use-inventory-overview";
 import { useBranchStore } from "@/stores/branch.store";
@@ -18,7 +17,6 @@ import { useInventoryWorkflow } from "@/hooks/mutations/use-inventory-workflow";
 import { smartSearchMatch } from "@/lib/smart-search";
 
 type User = { id: string; name: string; email: string; role: string; staffAccessRole?: "CASHIER" | "SENIOR_STAFF" | null; branchId?: string | null };
-type Branch = { id: string; name: string; isDefault: boolean };
 type Product = { id: string; name: string; sku: string; unit?: string; brand?: string | null; model?: string | null; category?: string; specifications?: Array<{ name: string; value: string }>; };
 type Balance = {
   productId: string;
@@ -121,17 +119,12 @@ const date = (value: string) =>
 export default function InventoryPage() {
   const userQuery = useCurrentUser();
   const user = userQuery.data?.user as User | undefined;
-  const branchesQuery = useBranches<Branch>();
-  const productsQuery = useProducts("");
-  const branches = branchesQuery.data?.data ?? [];
-  const products = productsQuery.data?.data ?? [];
   const branchId = useBranchStore((state) => state.selectedBranchId);
-  const branchSelectionInitialized = useBranchStore((state) => state.branchSelectionInitialized);
-  const setBranchId = useBranchStore((state) => state.setSelectedBranchId);
-  const initializeBranchSelection = useBranchStore((state) => state.initializeBranchSelection);
+  const productsQuery = useProducts("", undefined, branchId, Boolean(user && branchId));
+  const products = productsQuery.data?.data ?? [];
   const inventoryQuery = useInventoryOverview<Summary, Movement, Transfer, Count, Lot>(
     branchId,
-    Boolean(user && (branchId || branches.length === 0)),
+    Boolean(user && branchId),
   );
   const workflowMutation = useInventoryWorkflow();
   const summary = inventoryQuery.data?.summary;
@@ -153,18 +146,6 @@ export default function InventoryPage() {
   const [expandedProducts, setExpandedProducts] = useState<Set<string>>(() => new Set());
 
   const loadData = useCallback(() => inventoryQuery.refetch(), [inventoryQuery.refetch]);
-
-  useEffect(() => {
-    if (!user || !branches.length) return;
-    if (user.role === "STAFF" && user.branchId) {
-      if (branchId !== user.branchId) setBranchId(user.branchId);
-      return;
-    }
-    if (!branchSelectionInitialized) {
-      const initial = branches.find((branch) => branch.isDefault)?.id ?? branches[0]?.id ?? "";
-      initializeBranchSelection(initial);
-    }
-  }, [user, branchId, branchSelectionInitialized, branches, setBranchId, initializeBranchSelection]);
 
   async function action(key: string, request: () => Promise<unknown>) {
     setBusy(key);
@@ -258,21 +239,6 @@ export default function InventoryPage() {
                 moves.
               </p>
             </div>
-            <label className="flex items-center gap-2 [&>span]:text-sm [&>span]:text-[#919b95] [&_select]:h-[30px] [&_select]:border border-[#e4e9e4] [&_select]:rounded-md [&_select]:bg-white [&_select]:text-[#3e4e45] [&_select]:py-0 px-2 [&_select]:text-sm [&_select]:[outline:0] [&_select:focus]:[border-color:#73a48a] [&_select:focus]:shadow-[0_0_0_2px_#eaf3ec] max-[620px]:[flex:1] max-[620px]:grid max-[620px]:gap-1 max-[620px]:[&_select]:w-full flex items-center gap-2 text-[#77847b] text-sm [&_select]:h-[34px] [&_select]:max-w-[200px] [&_select]:border border-[#e1e8e2] [&_select]:rounded-md [&_select]:bg-white [&_select]:py-0 px-[9px] [&_select]:text-[#435249] [&_select]:text-sm max-[620px]:[&_select]:max-w-[135px] max-[620px]:[&_select]:h-[31px] max-[620px]:[&_select]:text-sm">
-              Branch
-              <select
-                value={user.role === "STAFF" ? user.branchId ?? "" : branchId}
-                disabled={user.role === "STAFF"}
-                onChange={(event) => setBranchId(event.target.value)}
-              >
-                {user.role === "OWNER" && <option value="">All branches</option>}
-                {branches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.name}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
           {error && (
             <div className="min-h-[220px] p-[30px] flex flex-col items-center justify-center text-center text-[#8c9990] text-sm gap-2 [&_strong]:text-sm [&_strong]:text-[#3b4c41] [&_p]:mt-0 mx-0 mb-[5px] [&_p]:max-w-[380px] [&_p]:leading-[1.55] [&_strong]:text-[#a5554a] [&_p]:text-[#8e7974]">

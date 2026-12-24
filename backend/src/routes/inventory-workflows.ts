@@ -134,9 +134,10 @@ inventoryWorkflowRouter.get("/lots", async (request, response) => {
   response.json({ data: lots.map((lot) => ({ id: lot.id, product: lot.product, branchId: lot.branchId, batchNumber: lot.batchNumber, expiresAt: lot.expiresAt, quantity: lot.quantity, reserved: lot.reserved, available: lot.condition === "GOOD" && (!lot.expiresAt || lot.expiresAt > new Date()) ? lot.quantity.sub(lot.reserved) : new Prisma.Decimal(0), condition: lot.expiresAt && lot.expiresAt <= new Date() ? "EXPIRED" : lot.condition, origin: lot.origin, ...(canSeeCost ? { unitCost: lot.unitCost } : {}) })) });
 });
 
-inventoryWorkflowRouter.get("/transfers", async (_request, response) => {
+inventoryWorkflowRouter.get("/transfers", async (request, response) => {
   const auth = response.locals.auth as AuthContext;
-  const branchId = scopeBranch(auth);
+  const branchId = scopeBranch(auth, typeof request.query.branchId === "string" ? request.query.branchId : undefined);
+  if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, businessId: auth.businessId }, select: { id: true } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
   const data = await prisma.stockTransfer.findMany({ where: { businessId: auth.businessId, ...(branchId ? { OR: [{ sourceBranchId: branchId }, { destinationBranchId: branchId }] } : {}) }, include: { sourceBranch: { select: { name: true } }, destinationBranch: { select: { name: true } }, createdBy: { select: { name: true, email: true } }, approvedBy: { select: { name: true, email: true } }, receivedBy: { select: { name: true, email: true } }, lines: { include: { product: { select: { name: true, sku: true, unit: true } } } } }, orderBy: { createdAt: "desc" }, take: 100 });
   response.json({ data });
 });
@@ -226,8 +227,8 @@ inventoryWorkflowRouter.post("/transfers/:transferId/receive", requireRoles("OWN
       if (receivedQuantity.greaterThan(sentQuantity)) extraValue += Number(receivedQuantity.minus(sentQuantity)) * Number(line.product.costPrice);
       await transaction.stockTransferLine.update({ where: { id: line.id }, data: { receivedQuantity, discrepancyReason: receivedLine.discrepancyReason || null } });
     }
-    if (shortageValue > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "STOCK_TRANSFER_SHORTAGE", sourceId: transfer.id, description: `Short items received on transfer ${transfer.reference}`, lines: [{ code: "6000", debit: shortageValue }, { code: "1200", credit: shortageValue }] });
-    if (extraValue > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "STOCK_TRANSFER_EXTRA", sourceId: transfer.id, description: `Extra items received on transfer ${transfer.reference}`, lines: [{ code: "1200", debit: extraValue }, { code: "4900", credit: extraValue }] });
+    if (shortageValue > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: transfer.destinationBranchId, userId: auth.userId, sourceType: "STOCK_TRANSFER_SHORTAGE", sourceId: transfer.id, description: `Short items received on transfer ${transfer.reference}`, lines: [{ code: "6000", debit: shortageValue }, { code: "1200", credit: shortageValue }] });
+    if (extraValue > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: transfer.destinationBranchId, userId: auth.userId, sourceType: "STOCK_TRANSFER_EXTRA", sourceId: transfer.id, description: `Extra items received on transfer ${transfer.reference}`, lines: [{ code: "1200", debit: extraValue }, { code: "4900", credit: extraValue }] });
     const updated = await transaction.stockTransfer.update({ where: { id: transfer.id }, data: { status: "RECEIVED", receivedById: auth.userId, receivedAt: new Date() } });
     await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "STOCK_TRANSFER_RECEIVED", entityType: "StockTransfer", entityId: transfer.id, before: { status: "IN_TRANSIT" }, after: { status: "RECEIVED", lines: transfer.lines.map((line) => ({ productId: line.productId, sent: line.quantity.toString(), received: submittedLines.get(line.id)!.receivedQuantity, discrepancyReason: submittedLines.get(line.id)!.discrepancyReason })) } });
     return updated;
@@ -235,9 +236,10 @@ inventoryWorkflowRouter.post("/transfers/:transferId/receive", requireRoles("OWN
   response.json({ data: result });
 });
 
-inventoryWorkflowRouter.get("/counts", async (_request, response) => {
+inventoryWorkflowRouter.get("/counts", async (request, response) => {
   const auth = response.locals.auth as AuthContext;
-  const branchId = scopeBranch(auth);
+  const branchId = scopeBranch(auth, typeof request.query.branchId === "string" ? request.query.branchId : undefined);
+  if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, businessId: auth.businessId }, select: { id: true } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
   response.json({ data: await prisma.stockCount.findMany({ where: { businessId: auth.businessId, ...(branchId ? { branchId } : {}) }, include: { branch: { select: { name: true } }, createdBy: { select: { name: true, email: true } }, approvedBy: { select: { name: true, email: true } }, postedBy: { select: { name: true, email: true } }, lines: { include: { product: { select: { name: true, sku: true, unit: true, costPrice: true } } } } }, orderBy: { createdAt: "desc" }, take: 100 }) });
 });
 
@@ -326,8 +328,8 @@ inventoryWorkflowRouter.post("/counts/:countId/post", requireRoles("OWNER", "STA
       const value = Math.abs(Number(line.variance) * Number(line.product.costPrice));
       if (line.variance.lessThan(0)) losses += value; else gains += value;
     }
-    if (losses > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "STOCK_COUNT", sourceId: count.id, description: `Stock count ${count.reference} shrinkage`, lines: [{ code: "6000", debit: losses }, { code: "1200", credit: losses }] });
-    if (gains > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "STOCK_COUNT", sourceId: `${count.id}:gain`, description: `Stock count ${count.reference} gain`, lines: [{ code: "1200", debit: gains }, { code: "4900", credit: gains }] });
+    if (losses > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: count.branchId, userId: auth.userId, sourceType: "STOCK_COUNT", sourceId: count.id, description: `Stock count ${count.reference} shrinkage`, lines: [{ code: "6000", debit: losses }, { code: "1200", credit: losses }] });
+    if (gains > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: count.branchId, userId: auth.userId, sourceType: "STOCK_COUNT", sourceId: `${count.id}:gain`, description: `Stock count ${count.reference} gain`, lines: [{ code: "1200", debit: gains }, { code: "4900", credit: gains }] });
     const result = await transaction.stockCount.update({ where: { id: count.id }, data: { status: "POSTED", postedById: auth.userId, postedAt: new Date() } });
     await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "STOCK_COUNT_POSTED", entityType: "StockCount", entityId: count.id, after: { reference: count.reference, lossValue: losses, gainValue: gains } });
     return result;

@@ -1,11 +1,11 @@
 import { apiRequest } from "@/lib/api";
 
-export const purchasingKeys = { all: ["purchasing"] as const, overview: () => ["purchasing", "overview"] as const };
+export const purchasingKeys = { all: ["purchasing"] as const, overview: (branchId?: string) => ["purchasing", "overview", branchId ?? "all-branches"] as const };
 
-export async function getPurchasingOverview<Supplier, Purchase>() {
+export async function getPurchasingOverview<Supplier, Purchase>(branchId?: string) {
   const [suppliers, purchases] = await Promise.all([
     apiRequest<{ data: Supplier[] }>("/suppliers"),
-    apiRequest<{ data: Purchase[] }>("/purchases"),
+    apiRequest<{ data: Purchase[] }>(`/purchases${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ""}`),
   ]);
   return { suppliers: suppliers.data, orders: purchases.data };
 }

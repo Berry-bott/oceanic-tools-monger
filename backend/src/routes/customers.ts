@@ -91,6 +91,9 @@ customersRouter.post("/:customerId/payments", requireStaffAccess("SENIOR_STAFF")
   if (new Set(parsed.data.allocations.map((item) => item.saleId)).size !== parsed.data.allocations.length) throw new ApiError(400, "A sale can appear only once per payment allocation.", "DUPLICATE_ALLOCATION");
   const sales = await prisma.sale.findMany({ where: { id: { in: parsed.data.allocations.map((item) => item.saleId) }, businessId: auth.businessId, customerId: customer.id, status: { not: "CANCELLED" } }, include: { payments: { include: { payment: { select: { status: true } } } } } });
   if (sales.length !== parsed.data.allocations.length) throw new ApiError(404, "One or more sales do not belong to this customer.", "SALE_NOT_FOUND");
+  const allocationBranchIds = [...new Set(sales.map((sale) => sale.branchId))];
+  if (allocationBranchIds.length !== 1) throw new ApiError(400, "Apply this payment to sales from one shop at a time.", "MULTIPLE_BRANCHES_IN_PAYMENT");
+  const paymentBranchId = allocationBranchIds[0];
   let cashShift: { id: string } | null = null;
   if (parsed.data.method === "CASH") {
     const branchIds = [...new Set(sales.map((sale) => sale.branchId))];
@@ -116,7 +119,7 @@ customersRouter.post("/:customerId/payments", requireStaffAccess("SENIOR_STAFF")
     }
     const created = await transaction.payment.create({ data: { businessId: auth.businessId, method: parsed.data.method, status: "SUCCEEDED", amount: new Prisma.Decimal(allocationTotal), reference: parsed.data.reference, paidAt: new Date(), saleAllocations: { create: parsed.data.allocations.map((entry) => ({ saleId: entry.saleId, amount: entry.amount })) } } });
     if (cashShift) await transaction.cashMovement.create({ data: { cashShiftId: cashShift.id, type: "PAID_IN", amount: new Prisma.Decimal(allocationTotal), reason: `Creditor repayment ${created.reference}` } });
-    await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "CUSTOMER_PAYMENT", sourceId: created.id, description: `Customer payment ${created.reference}`, lines: [{ code: parsed.data.method === "CASH" ? "1000" : "1010", debit: allocationTotal, description: "Customer payment received" }, { code: "1100", credit: allocationTotal, description: "Reduce customer receivable" }] });
+    await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: paymentBranchId, userId: auth.userId, sourceType: "CUSTOMER_PAYMENT", sourceId: created.id, description: `Customer payment ${created.reference}`, lines: [{ code: parsed.data.method === "CASH" ? "1000" : "1010", debit: allocationTotal, description: "Customer payment received" }, { code: "1100", credit: allocationTotal, description: "Reduce customer receivable" }] });
     await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "CUSTOMER_PAYMENT_RECORDED", entityType: "Payment", entityId: created.id, after: { customerId: customer.id, amount: allocationTotal, allocationCount: parsed.data.allocations.length } });
     return created;
   }, { isolationLevel: "Serializable" });

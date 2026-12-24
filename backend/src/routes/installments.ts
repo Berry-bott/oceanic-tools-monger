@@ -45,10 +45,14 @@ async function notifyBusiness(transaction: Prisma.TransactionClient, input: { bu
   });
 }
 
-installmentsRouter.get("/", async (_request, response) => {
+installmentsRouter.get("/", async (request, response) => {
   const auth = response.locals.auth as AuthContext;
+  const requestedBranchId = typeof request.query.branchId === "string" ? request.query.branchId : undefined;
+  if (auth.role === "STAFF" && requestedBranchId && requestedBranchId !== auth.branchId) throw new ApiError(403, "You can only view agreements for your assigned branch.", "BRANCH_ACCESS_DENIED");
+  const branchId = auth.role === "STAFF" ? auth.branchId ?? "__unassigned__" : requestedBranchId;
+  if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, businessId: auth.businessId }, select: { id: true } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
   const data = await prisma.installmentAgreement.findMany({
-    where: { businessId: auth.businessId, ...(auth.role === "STAFF" ? { branchId: auth.branchId ?? "__unassigned__" } : {}) },
+    where: { businessId: auth.businessId, ...(branchId ? { branchId } : {}) },
     include: {
       branch: { select: { id: true, name: true } },
       customer: { select: { id: true, name: true, phone: true, email: true } },
@@ -137,7 +141,7 @@ installmentsRouter.post("/:agreementId/installments/:installmentId/payments", re
     const status = paidAmount + 0.001 >= Number(installment.amount) ? "PAID" : "PARTIALLY_PAID";
     await transaction.installmentDue.update({ where: { id: installment.id }, data: { paidAmount, status } });
     await transaction.installmentAgreement.update({ where: { id: agreement.id }, data: { paidTotal: { increment: parsed.data.amount } } });
-    await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "INSTALLMENT_PAYMENT", sourceId: payment.id, description: `Instalment payment ${agreement.number}`, lines: [{ code: parsed.data.method === "CASH" ? "1000" : "1010", debit: parsed.data.amount, description: "Customer instalment received" }, { code: "2300", credit: parsed.data.amount, description: "Customer instalment held until sale" }] });
+    await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: agreement.branchId, userId: auth.userId, sourceType: "INSTALLMENT_PAYMENT", sourceId: payment.id, description: `Instalment payment ${agreement.number}`, lines: [{ code: parsed.data.method === "CASH" ? "1000" : "1010", debit: parsed.data.amount, description: "Customer instalment received" }, { code: "2300", credit: parsed.data.amount, description: "Customer instalment held until sale" }] });
     await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "INSTALLMENT_PAYMENT_RECORDED", entityType: "InstallmentAgreement", entityId: agreement.id, after: { installmentId: installment.id, amount: parsed.data.amount, method: parsed.data.method, reference: payment.reference } });
     await notifyBusiness(transaction, { businessId: auth.businessId, customerId: agreement.customerId, title: "Instalment payment received", message: `${agreement.customer.name} paid ${parsed.data.amount.toLocaleString("en-NG")} toward agreement ${agreement.number}.`, key: `INSTALLMENT-PAYMENT:${payment.id}` });
 
@@ -174,7 +178,7 @@ installmentsRouter.post("/:agreementId/installments/:installmentId/payments", re
       await transaction.salePaymentAllocation.createMany({ data: allPayments.map((item) => ({ saleId: sale.id, paymentId: item.paymentId, amount: item.amount })) });
       const ledgerLines: LedgerLine[] = [{ code: "2300", debit: agreement.total, description: "Apply customer instalments to completed sale" }, { code: "4000", credit: agreement.total, description: "Sales revenue" }];
       if (costOfGoods > 0) ledgerLines.push({ code: "5000", debit: costOfGoods, description: "Cost of goods sold" }, { code: "1200", credit: costOfGoods, description: "Inventory relieved" });
-      await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "SALE", sourceId: sale.id, description: `Completed instalment sale ${sale.number}`, lines: ledgerLines });
+      await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: sale.branchId, userId: auth.userId, sourceType: "SALE", sourceId: sale.id, description: `Completed instalment sale ${sale.number}`, lines: ledgerLines });
       await transaction.installmentAgreement.update({ where: { id: agreement.id }, data: { status: "COMPLETED", completedAt: new Date() } });
       await transaction.installmentDue.updateMany({ where: { agreementId: agreement.id }, data: { status: "PAID" } });
       await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "INSTALLMENT_SALE_COMPLETED", entityType: "Sale", entityId: sale.id, after: { agreementId: agreement.id, agreementNumber: agreement.number, saleNumber: sale.number, total: Number(agreement.total) } });
@@ -214,7 +218,7 @@ installmentsRouter.post("/:agreementId/cancel", requireRoles("OWNER", "STAFF"), 
     if (refundAmount > 0) {
       await transaction.installmentRefund.create({ data: { businessId: auth.businessId, agreementId: agreement.id, userId: auth.userId, reference: parsed.data.reference!, amount: refundAmount, method: parsed.data.method!, reason: parsed.data.reason } });
       for (const payment of agreement.payments) await transaction.installmentPayment.update({ where: { id: payment.id }, data: { refundedAmount: payment.amount } });
-      await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "INSTALLMENT_REFUND", sourceId: agreement.id, description: `Refund for cancelled agreement ${agreement.number}`, lines: [{ code: "2300", debit: refundAmount, description: "Return customer instalments" }, { code: parsed.data.method === "CASH" ? "1000" : "1010", credit: refundAmount, description: "Refund issued to customer" }] });
+      await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: agreement.branchId, userId: auth.userId, sourceType: "INSTALLMENT_REFUND", sourceId: agreement.id, description: `Refund for cancelled agreement ${agreement.number}`, lines: [{ code: "2300", debit: refundAmount, description: "Return customer instalments" }, { code: parsed.data.method === "CASH" ? "1000" : "1010", credit: refundAmount, description: "Refund issued to customer" }] });
     }
     for (const line of agreement.lines) {
       const reservation = agreement.reservations.find((item) => item.productId === line.productId);

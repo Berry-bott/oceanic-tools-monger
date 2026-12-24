@@ -7,7 +7,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePosCartStore } from "@/stores/pos-cart.store";
 import { useCurrentUser } from "@/hooks/queries/use-current-user";
 import { invalidateAdminSummaries } from "@/lib/invalidate-admin-data";
-import { useBranches } from "@/hooks/queries/use-branches";
 import { useCustomers } from "@/hooks/queries/use-customers";
 import { useProducts } from "@/hooks/queries/use-products";
 import { useSalesWorkspace } from "@/hooks/queries/use-sales-workspace";
@@ -18,16 +17,20 @@ import { AdminPageSkeleton } from "@/components/admin-loading-skeleton";
 import { AdminDialogPanel } from "@/components/admin-motion";
 import { AppErrorModal } from "@/components/app-error-modal";
 import { smartSearchMatch } from "@/lib/smart-search";
+import { getStoredPrintStation, sendEscPosReceipt } from "@/lib/receipt-printing";
 import { creditorKeys, createCreditor, getCreditors, type Creditor } from "@/services/customers/creditor.service";
 import {
   closeCashShift,
+  createReceiptPrintJob,
   createPosSale,
+  getReceiptPrintingSettings,
+  getRegisteredPrintStations,
   openCashShift,
   salesKeys,
+  updatePrintJobStatus,
 } from "@/services/sales/sales.service";
 
 type User = { id: string; name: string; email: string; role: string; staffAccessRole?: "CASHIER" | "SENIOR_STAFF" | null };
-type Branch = { id: string; name: string; isDefault: boolean };
 type Product = {
   id: string;
   name: string;
@@ -109,18 +112,15 @@ export default function SalesPage() {
   const userQuery = useCurrentUser();
   const user = userQuery.data?.user as User | undefined;
   const queryClient = useQueryClient();
-  const branchesQuery = useBranches<Branch>();
   const customersQuery = useCustomers<Customer>();
-  const creditorsQuery = useQuery({ queryKey: creditorKeys.all, queryFn: getCreditors, enabled: user?.role === "OWNER" || (user?.role === "STAFF" && user.staffAccessRole === "SENIOR_STAFF"), staleTime: 30_000 });
-  const productsQuery = useProducts("");
-  const branches = branchesQuery.data?.data ?? [];
   const customers = customersQuery.data?.data ?? [];
   const branchId = useBranchStore((state) => state.selectedBranchId);
-  const setBranchId = useBranchStore((state) => state.setSelectedBranchId);
+  const creditorsQuery = useQuery({ queryKey: creditorKeys.list(branchId), queryFn: () => getCreditors(branchId), enabled: Boolean(branchId) && (user?.role === "OWNER" || (user?.role === "STAFF" && user.staffAccessRole === "SENIOR_STAFF")), staleTime: 30_000 });
+  const productsQuery = useProducts("", undefined, branchId, Boolean(user && branchId));
   const salesQuery = useSalesWorkspace<Sale, NonNullable<Shift>>(
     branchId,
     posRoles(user?.role),
-    Boolean(user && (branchId || branches.length === 0)),
+    Boolean(user && branchId),
   );
   const products = (productsQuery.data?.data ?? []).filter((product) => product.state === "ACTIVE") as Product[];
   const sales = salesQuery.data?.sales ?? [];
@@ -138,6 +138,7 @@ export default function SalesPage() {
     "CASH" | "BANK_TRANSFER" | "CARD"
   >("CASH");
   const [checkoutExpanded, setCheckoutExpanded] = useState(false);
+  const [recentSalesSearch, setRecentSalesSearch] = useState("");
   const [creditOpen, setCreditOpen] = useState(false);
   const [selectedCreditorId, setSelectedCreditorId] = useState("");
   const [showNewCreditor, setShowNewCreditor] = useState(false);
@@ -156,18 +157,38 @@ export default function SalesPage() {
     : customersQuery.error instanceof Error
       ? customersQuery.error.message
       : "";
+  const recentSales = useMemo(() => sales.filter((sale) => smartSearchMatch([sale.number, sale.customer?.name, sale.user?.name, ...sale.lines.map((line) => line.productName)], recentSalesSearch)), [sales, recentSalesSearch]);
 
   const loadOperational = useCallback(async () => {
     setError("");
     await salesQuery.refetch();
   }, [salesQuery.refetch]);
 
-  useEffect(() => {
-    if (branchId || !branches.length) return;
-    setBranchId(
-      branches.find((branch) => branch.isDefault)?.id ?? branches[0]?.id ?? "",
-    );
-  }, [branchId, branches]);
+  async function autoPrintSale(sale: Sale) {
+    const savedMessage = `Sale ${sale.number} recorded. Receipt saved for printing.`;
+    if (!branchId) return savedMessage;
+    const localStation = getStoredPrintStation();
+    if (!localStation) return savedMessage;
+    try {
+      const [stations, settings] = await Promise.all([getRegisteredPrintStations(branchId), getReceiptPrintingSettings(branchId)]);
+      const station = stations.find((entry) => entry.id === localStation.id);
+      if (station?.status !== "ACTIVE" || station.branchId !== branchId || !settings.receiptPrintingEnabled || !settings.automaticReceiptPrinting) return savedMessage;
+      const printJob = await createReceiptPrintJob(sale.id, { stationId: station.id, jobType: "SALE_RECEIPT" }, `sale-auto-${sale.id}`);
+      if (printJob.replayed) return `Sale ${sale.number} saved. Its receipt print request already exists; check the printer or open Recent sales to reprint.`;
+      try {
+        await sendEscPosReceipt(station.printer.name, printJob.data.receipt);
+        await updatePrintJobStatus(printJob.data.job.id, { stationId: station.id, status: "SUBMITTED" });
+        return `Sale ${sale.number} saved and sent to ${station.printer.name}.`;
+      } catch (printError) {
+        const message = printError instanceof Error ? printError.message : "Automatic print failed.";
+        await updatePrintJobStatus(printJob.data.job.id, { stationId: station.id, status: "FAILED", errorMessage: message }).catch(() => undefined);
+        return `Sale ${sale.number} saved, but printing failed. Reprint it from Recent sales.`;
+      }
+    } catch {
+      return `Sale ${sale.number} saved. Automatic printing is unavailable; reprint it from Recent sales.`;
+    }
+  }
+
   useEffect(() => {
     if (!checkoutExpanded) return;
     const previousOverflow = document.body.style.overflow;
@@ -281,7 +302,7 @@ export default function SalesPage() {
           })),
           payments,
         }, crypto.randomUUID());
-      setNotice(`Sale ${result.data.number} recorded successfully.`);
+      setNotice(await autoPrintSale(result.data));
       clearCart();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: salesKeys.all }),
@@ -355,7 +376,7 @@ export default function SalesPage() {
         payments: payPartNow ? [{ method: partPaymentMethod, amount: paidNow }] : [],
       }, crypto.randomUUID());
       setCreditOpen(false);
-      setNotice(`Credit sale ${result.data.number} recorded${paidNow ? ` with ${fmtMoney(paidNow)} paid` : ""}.`);
+      setNotice(`${await autoPrintSale(result.data)}${paidNow ? ` (${fmtMoney(paidNow)} paid)` : ""}`);
       clearCart();
       setSelectedCreditorId("");
       setPayPartNow(false);
@@ -390,23 +411,6 @@ export default function SalesPage() {
               <Link href="/admin/sales/returns" className="inline-flex h-10 cursor-pointer items-center justify-center rounded-lg border border-brand bg-brand px-4 text-sm text-white transition-colors hover:bg-brand-dark hover:border-brand-dark">
                 Process a return
               </Link>
-              <label className="flex items-center gap-2 text-sm text-[#77847b] max-[620px]:flex-1 max-[620px]:flex-col max-[620px]:items-stretch">
-                <span className="sr-only">Branch</span>
-                <select
-                  value={branchId}
-                  disabled={!!shift}
-                  onChange={(event) => setBranchId(event.target.value)}
-                  aria-label="Select branch"
-                  className="h-[34px] max-w-[200px] rounded-md border border-[#e1e8e2] bg-white px-2 text-sm text-[#435249] max-[620px]:max-w-none"
-                >
-                  <option value="">Select branch</option>
-                  {branches.map((branch) => (
-                    <option key={branch.id} value={branch.id}>
-                      {branch.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
           </div>
           {pageError && (
@@ -733,6 +737,7 @@ export default function SalesPage() {
                 <h2>Recent sales</h2>
                 <p>Latest transactions for the selected branch.</p>
               </div>
+              <input aria-label="Search recent sales" value={recentSalesSearch} onChange={(event) => setRecentSalesSearch(event.target.value)} placeholder="Search sales, customer, or item" className="h-10 w-full max-w-sm rounded-lg border border-line bg-white px-3 text-sm text-[#26372d] outline-none focus:border-brand" />
             </div>
             <div className="overflow-auto">
               <table className="w-full min-w-[900px] border-collapse text-left [&_th]:h-10 [&_th]:bg-[#fafbfa] [&_th]:px-4 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_th]:text-[#87938b] [&_th]:whitespace-nowrap [&_td]:border-t [&_td]:border-[#f0f3f0] [&_td]:px-4 [&_td]:py-3 [&_td]:text-sm [&_td]:text-[#5c6b61] [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[#f8faf8]">
@@ -746,7 +751,7 @@ export default function SalesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {sales.map((sale) => (
+                  {recentSales.map((sale) => (
                     <tr key={sale.id}>
                       <td>
                         <div className="flex min-w-[220px] items-center gap-3">
@@ -790,12 +795,14 @@ export default function SalesPage() {
                           >
                             <AdminUiIcon name="return" size={16} />
                           </Link>
+                          <Link href={`/admin/receipts?q=${encodeURIComponent(sale.number)}`} className="ml-2 inline-flex h-9 items-center rounded-lg border border-line bg-white px-3 text-xs font-medium text-brand transition-colors hover:bg-canvas">Receipt</Link>
                         </td>
                       )}
                     </tr>
                   ))}
                 </tbody>
               </table>
+              {!recentSales.length && sales.length > 0 && <p className="p-5 text-center text-sm text-muted">No recent sales match your search.</p>}
             </div>
             {!sales.length && !loading && (
               <div className="p-5">

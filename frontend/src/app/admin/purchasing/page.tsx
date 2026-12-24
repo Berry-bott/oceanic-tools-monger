@@ -8,6 +8,7 @@ import { invalidateAdminSummaries } from "@/lib/invalidate-admin-data";
 import { statusPill } from "@/lib/ui";
 import { useCurrentUser } from "@/hooks/queries/use-current-user";
 import { useBranches } from "@/hooks/queries/use-branches";
+import { useBranchStore } from "@/stores/branch.store";
 import { useProducts } from "@/hooks/queries/use-products";
 import { usePurchasingOverview } from "@/hooks/queries/use-purchasing-overview";
 import { AdminDialogPanel } from "@/components/admin-motion";
@@ -87,9 +88,10 @@ export default function PurchasingPage() {
   const queryClient = useQueryClient();
   const userQuery = useCurrentUser();
   const user = userQuery.data?.user as User | undefined;
+  const branchId = useBranchStore((state) => state.selectedBranchId);
   const branchesQuery = useBranches<Branch>();
-  const productsQuery = useProducts("");
-  const purchasingQuery = usePurchasingOverview<Supplier, Purchase>(Boolean(user));
+  const productsQuery = useProducts("", undefined, branchId, Boolean(user && branchId));
+  const purchasingQuery = usePurchasingOverview<Supplier, Purchase>(branchId, Boolean(user && branchId));
   const branches = branchesQuery.data?.data ?? [];
   const products = productsQuery.data?.data ?? [];
   const suppliers = purchasingQuery.data?.suppliers ?? [];
@@ -103,7 +105,6 @@ export default function PurchasingPage() {
   const [receiveLineDrafts, setReceiveLineDrafts] = useState<ReceiptLineDraft[]>([]);
   const [receiveProductSearch, setReceiveProductSearch] = useState("");
   const [selectedSupplierId, setSelectedSupplierId] = useState("");
-  const [selectedReceivingBranchId, setSelectedReceivingBranchId] = useState("");
   const [receivingOrder, setReceivingOrder] = useState<Purchase | null>(null);
   const [amountPaid, setAmountPaid] = useState(0);
   const [receiptTotal, setReceiptTotal] = useState(0);
@@ -169,9 +170,6 @@ export default function PurchasingPage() {
     setActionError("");
     setNotice("");
     setSelectedSupplierId("");
-    setSelectedReceivingBranchId(
-      branches.find((branch) => branch.isDefault)?.id ?? branches[0]?.id ?? "",
-    );
     setReceiveLineDrafts([]);
     setReceiveProductSearch("");
     setAmountPaid(0);
@@ -181,8 +179,8 @@ export default function PurchasingPage() {
 
   async function recordNewStockReceipt(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedSupplierId || !selectedReceivingBranchId) {
-      setActionError("Select a supplier and receiving branch.");
+    if (!selectedSupplierId || !branchId) {
+      setActionError("Choose a supplier and select a shop from Overview.");
       return;
     }
     const form = new FormData(event.currentTarget);
@@ -213,7 +211,7 @@ export default function PurchasingPage() {
     try {
       const created = await createPurchaseOrder({
         supplierId: selectedSupplierId,
-        branchId: selectedReceivingBranchId,
+        branchId,
         notes: form.get("notes") || undefined,
         lines: orderLines,
       });
@@ -539,12 +537,7 @@ export default function PurchasingPage() {
                     {suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
                   </select>
                 </label>
-                <label className="grid gap-1.5 text-sm text-[#536159]">Receiving branch
-                <select required value={selectedReceivingBranchId} onChange={(event) => setSelectedReceivingBranchId(event.target.value)} className="h-11 rounded-lg border border-[#dfe6e0] bg-white px-3 text-[#34413a] outline-none transition focus:border-[#6e9e7d] focus:ring-2 focus:ring-[#eaf3ec]">
-                  <option value="">Select branch</option>
-                  {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
-                </select>
-              </label>
+                <div className="grid gap-1.5 text-sm text-[#536159]"><span>Receiving branch</span><strong className="h-11 rounded-lg border border-line bg-white px-3 py-3 text-sm font-medium text-[#34413a]">{branches.find((branch) => branch.id === branchId)?.name ?? "Choose a shop from Overview"}</strong></div>
                 <button type="button" className="h-11 rounded-lg border border-[#dce7de] bg-white px-3 text-sm font-medium text-brand transition hover:bg-[#f1f7f2]" onClick={() => { setActionError(""); setSupplierOpen(true); }}>Add supplier</button>
               </section>
               <section className="grid gap-3 rounded-xl border border-[#e7ede8] p-3 sm:p-4">

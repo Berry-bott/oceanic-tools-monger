@@ -33,6 +33,7 @@ The platform has two staff roles: `OWNER` and `STAFF`. Owners manage the busines
 - Low-stock, overdue debt, reservation-expiry, and customer reminder jobs.
 - Branch-level batch lots with expiry-aware FEFO allocation across POS and online checkout, reservation/release, returns, purchasing, transfers, stock counts, and adjustments. Existing stock is backfilled into undated opening lots during migration. Batch visibility is available from `GET /api/v1/inventory/lots`.
 - Customer instalment agreements reserve branch stock and schedule weekly or monthly payments. Payments are recorded as customer deposits and do not create sales revenue until the full agreement is paid; the final payment creates the sale and consumes stock. Staff can extend due dates with a reason or cancel an active plan and record a full refund. The worker marks missed instalments overdue and queues customer reminders through consented email/SMS channels.
+- Shared thermal receipts use registered Windows print stations, QZ Tray, and the branch Receipt Queue at `/admin/receipts`. Sales from phones and computers are saved without attempting local printing; an authorized station searches and previews saved receipts, then creates an audited print job on its assigned printer. Station credentials are hashed in the database and delivered as revocable HttpOnly cookies. Status `SUBMITTED` means the Windows queue accepted the request, not that paper output was physically confirmed. Configure `QZ_CERTIFICATE` and `QZ_PRIVATE_KEY` as API secrets for trusted QZ signing; never place the private key in the frontend or source control. Apply migrations `20261216090000_shared_receipt_printing` and `20261218090000_registered_print_stations` through a verified migration process before deploying this API version.
 
 ## API route groups
 
@@ -60,10 +61,10 @@ All application routes use `/api/v1`.
 
 - `npm run db:generate` regenerates the typed Prisma client; generation does not connect to the database and was verified without `DIRECT_URL`.
 - `npm run db:preflight` validates `DIRECT_URL` as a TLS-enabled direct PostgreSQL URL with a bounded connection timeout; it never prints the URL.
-- `npm run db:deploy` applies checked-in migrations. Run it from a one-off migration task after `db:preflight`. The administrator refresh-session migration expires existing administrator access sessions so staff sign in again after deployment. The product setup migration adds staff branch assignments and product brand/model/specification fields; apply it before using those flows.
+- `npm run db:deploy` applies checked-in migrations. Run it from a one-off migration task after `db:preflight` only when the target has a valid, reconciled `_prisma_migrations` history. The configured production database currently has no migration ledger; do not run `db:deploy` against it until a baseline and recovery plan have been validated on a Neon branch. The administrator refresh-session migration expires existing administrator access sessions so staff sign in again after deployment.
 - `npm run db:status` checks migration status and requires `DIRECT_URL`.
 - Create development migrations from a separate Neon development branch using `prisma migrate dev` with that branch's direct URL. Do not use production credentials for local schema development.
-- The initial, FEFO stock-lot, reserved-lot backfill, customer-account, customer-email-flow, product-image, and Cloudinary media-asset migrations have been applied to the configured Neon database. The product image gallery migration (`20261102120000_product_image_gallery`) is new and must be applied through the separate migration task before deploying this code.
+- The configured production database's schema does not establish which historical data migrations ran, because `_prisma_migrations` is absent. Do not treat its current table/column layout as proof that migration backfills or other data changes completed.
 
 ## Operational notes and remaining launch integrations
 

@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCreateProduct } from "@/hooks/mutations/use-product-mutations";
 import { useCurrentUser } from "@/hooks/queries/use-current-user";
 import { useBranches } from "@/hooks/queries/use-branches";
+import { useBranchStore } from "@/stores/branch.store";
 import { ProductSpecificationsEditor, type ProductSpecificationInput } from "@/components/product-specifications-editor";
 import { AdminUiIcon } from "@/components/admin-ui-icon";
 import { FourDotLoader } from "@/components/four-dot-loader";
@@ -42,7 +43,7 @@ export default function NewProductPage() {
   const [previewFiles, setPreviewFiles] = useState<Record<"FRONT" | "BACK" | "SIDE", File | null>>({ FRONT: null, BACK: null, SIDE: null });
   const [uploadingViews, setUploadingViews] = useState<Record<"FRONT" | "BACK" | "SIDE", boolean>>({ FRONT: false, BACK: false, SIDE: false });
   const [specifications, setSpecifications] = useState<ProductSpecificationInput[]>([]);
-  const [selectedBranchId, setSelectedBranchId] = useState("");
+  const selectedBranchId = useBranchStore((state) => state.selectedBranchId);
   const [selectedCategoryIdOverride, setSelectedCategoryIdOverride] = useState<string | null>(null);
   const [selectedSubcategoryId, setSelectedSubcategoryId] = useState("");
   const [quantity, setQuantity] = useState("0");
@@ -55,7 +56,7 @@ export default function NewProductPage() {
   const returnToReceiving = searchParams.get("returnTo") === "receive-stock";
   const selectedCategoryId = selectedCategoryIdOverride ?? searchParams.get("categoryId") ?? "";
   const selectedCategory = categoriesQuery.data?.data.find((category) => category.id === selectedCategoryId);
-  const assignedBranch = branchQuery.data?.data.find((branch) => branch.id === user?.branchId);
+  const currentBranch = branchQuery.data?.data.find((branch) => branch.id === (user?.role === "STAFF" ? user.branchId : selectedBranchId));
 
   async function selectProductImage(view: "FRONT" | "BACK" | "SIDE", file: File | undefined) {
     if (!file) return;
@@ -391,18 +392,11 @@ export default function NewProductPage() {
           <section className="grid gap-4 rounded-xl border border-line bg-white p-5 shadow-sm sm:p-6" aria-labelledby="branch-setup-heading">
             <div className="flex items-center gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#edf5ef] text-brand"><AdminUiIcon name="folder" size={19} /></span><div><h2 id="branch-setup-heading" className="m-0 text-lg font-semibold text-ink">Branch</h2><p className="mb-0 mt-1 text-sm text-muted">Choose the branch where this product will be kept.</p></div></div>
             {user.role === "OWNER" ? (
-              <div className="grid gap-4">
-                <label className={`${fieldClass} max-w-xl`}>Branch
-                  <select className={inputClass} value={selectedBranchId} onChange={(event) => setSelectedBranchId(event.target.value)} required disabled={branchQuery.isLoading || branchQuery.isError || !branchQuery.data?.data.length}>
-                    <option value="">{branchQuery.isLoading ? "Loading branches..." : "Choose a branch"}</option>
-                    {(branchQuery.data?.data ?? []).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}{branch.isDefault ? " (Main branch)" : ""}</option>)}
-                  </select>
-                </label>
-              </div>
+              <p className="m-0 rounded-lg border border-line bg-[#fafcfb] p-3 text-sm text-muted">Current branch: <strong className="text-ink">{currentBranch?.name ?? (branchQuery.isLoading ? "Loading..." : "Choose a shop from Overview")}</strong></p>
             ) : (
               <div className="max-w-xl rounded-lg border border-[#dcebe0] bg-[#f1f8f3] p-3 text-sm text-[#4b7557]">
                   {user.branchId
-                    ? `This product will be assigned to ${assignedBranch?.name ?? "your assigned branch"}.`
+                    ? `This product will be assigned to ${currentBranch?.name ?? "your assigned branch"}.`
                     : "Your account has no branch yet. Ask the owner to assign one before you add a product."}
               </div>
             )}
@@ -464,7 +458,7 @@ export default function NewProductPage() {
             <button
               className="h-10 cursor-pointer rounded-lg border border-brand bg-brand px-4 text-sm text-white hover:bg-brand-dark disabled:cursor-wait disabled:opacity-65"
               type="submit"
-              disabled={saving || Object.values(uploadingViews).some(Boolean) || Object.values(previewFiles).some(Boolean) || branchQuery.isLoading || Boolean(branchQuery.isError) || (user.role === "OWNER" && !selectedBranchId) || (user.role === "STAFF" && !user.branchId) || (possibleDuplicates.length > 0 && confirmedDuplicateKey !== pendingDuplicateKey)}
+              disabled={saving || Object.values(uploadingViews).some(Boolean) || Object.values(previewFiles).some(Boolean) || branchQuery.isLoading || Boolean(branchQuery.isError) || (user.role === "OWNER" && (!selectedBranchId || !currentBranch)) || (user.role === "STAFF" && !user.branchId) || (possibleDuplicates.length > 0 && confirmedDuplicateKey !== pendingDuplicateKey)}
             >
               {saving ? <span className="inline-flex items-center gap-2"><FourDotLoader />Saving product...</span> : possibleDuplicates.length > 0 ? confirmedDuplicateKey === pendingDuplicateKey ? "Create this product" : "Review the product name" : "Save product"}
             </button>

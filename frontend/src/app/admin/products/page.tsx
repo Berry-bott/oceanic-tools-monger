@@ -16,6 +16,7 @@ import { AppErrorModal } from "@/components/app-error-modal";
 import { AppSuccessModal } from "@/components/app-success-modal";
 import { FourDotLoader } from "@/components/four-dot-loader";
 import { smartSearchMatch } from "@/lib/smart-search";
+import { useBranchStore } from "@/stores/branch.store";
 
 type Role = "OWNER" | "STAFF";
 type User = { id: string; name: string; email: string; role: Role; staffAccessRole?: "CASHIER" | "SENIOR_STAFF" | null };
@@ -50,6 +51,7 @@ function stockState(product: Product) {
 export default function ProductsPage() {
   const userQuery = useCurrentUser();
   const user = (userQuery.data?.user as User | undefined) ?? null;
+  const branchId = useBranchStore((state) => state.selectedBranchId);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [stockFilter, setStockFilter] = useState<StockFilter>("ALL");
@@ -59,7 +61,7 @@ export default function ProductsPage() {
   const [notice, setNotice] = useState("");
   const [productBusy, setProductBusy] = useState("");
   const [viewingProduct, setViewingProduct] = useState<Product | null>(null);
-  const productsQuery = useProducts(search);
+  const productsQuery = useProducts(search, undefined, branchId, Boolean(user && branchId));
   const updateState = useUpdateProductState();
   const products = productsQuery.data?.data ?? [];
   const loading = productsQuery.isLoading;
@@ -168,26 +170,26 @@ export default function ProductsPage() {
                 PRODUCT MANAGEMENT
               </span>
               <h1>Products</h1>
-              <p>Manage your catalogue, pricing and stock health.</p>
+              <p>Manage products and stock for one branch at a time.</p>
             </div>
-            {canCreate(user) && (
-              <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {canCreate(user) && <div className="flex gap-2">
                 {user.role === "OWNER" && <Link href="/admin/products/merge" className="h-[35px] cursor-pointer px-3 inline-flex items-center rounded-lg border border-line bg-white text-sm">Merge duplicates</Link>}
                 <Link href={user.role === "STAFF" ? "/staff/products/import" : "/admin/products/import"} className="h-[35px] cursor-pointer px-3 inline-flex items-center rounded-lg border border-line bg-white text-sm">Import</Link>
                 <Link href={user.role === "STAFF" ? "/staff/products/new" : "/admin/products/new"} className="h-[35px] cursor-pointer px-3 rounded-lg inline-flex items-center justify-center gap-2 text-sm text-white bg-brand border border-brand">Add product</Link>
-              </div>
-            )}
+              </div>}
+            </div>
           </div>
           <section
             className="grid grid-cols-4 gap-3 mb-4 max-[620px]:grid-cols-2 max-[620px]:gap-2"
             aria-label="Product summary"
           >
             <article className="bg-white border border-line rounded-xl p-4 grid gap-1.5 min-h-[106px] [&>span]:text-sm [&>span]:text-[#75827a] [&>span]:font-normal [&>strong]:text-2xl [&>strong]:leading-none [&>strong]:font-normal [&>strong]:tracking-tight [&>strong]:text-[#26372d] [&>small]:text-sm [&>small]:text-[#9aa49d] max-[620px]:min-h-[91px] max-[620px]:p-3 max-[620px]:[&>strong]:text-xl">
-              <span>Catalogue items</span>
+              <span>Products at this branch</span>
               <strong>
                 {loading && !products.length ? "" : summary.total}
               </strong>
-              <small>Products in this business</small>
+              <small>Products assigned to the selected branch</small>
             </article>
             <article className="bg-white border border-line rounded-xl p-4 grid gap-1.5 min-h-[106px] [&>span]:text-sm [&>span]:text-[#75827a] [&>span]:font-normal [&>strong]:text-2xl [&>strong]:leading-none [&>strong]:font-normal [&>strong]:tracking-tight [&>strong]:text-[#26372d] [&>small]:text-sm [&>small]:text-[#9aa49d] max-[620px]:min-h-[91px] max-[620px]:p-3 max-[620px]:[&>strong]:text-xl">
               <span>In stock</span>

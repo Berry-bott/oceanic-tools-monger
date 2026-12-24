@@ -126,8 +126,7 @@ export default function OnlineOrdersPage() {
   const businessQuery = useBusiness<Business>();
   const currency = businessQuery.data?.data.currency || "NGN";
   const branchId = useBranchStore((state) => state.selectedBranchId);
-  const setBranchId = useBranchStore((state) => state.setSelectedBranchId);
-  const ordersQuery = useOnlineOrders<OnlineOrder>(branchId, Boolean(user));
+  const ordersQuery = useOnlineOrders<OnlineOrder>(branchId, Boolean(user && branchId));
   const transitionMutation = useTransitionOnlineOrder();
   const receivePickupPaymentMutation = useReceivePickupPayment();
   const orders = ordersQuery.data?.data ?? [];
@@ -146,11 +145,6 @@ export default function OnlineOrdersPage() {
     : "");
 
   const canTransition = user?.role === "OWNER" || user?.role === "STAFF";
-
-  useEffect(() => {
-    if (branchId || !branches.length) return;
-    setBranchId(branches.find((branch) => branch.isDefault)?.id ?? branches[0]?.id ?? "");
-  }, [branchId, branches]);
 
   const filteredOrders = useMemo(() => {
     return orders.filter(
@@ -263,22 +257,6 @@ export default function OnlineOrdersPage() {
               Check payments and prepare paid orders for delivery or pickup.
             </p>
           </div>
-          <label className="grid gap-1 text-xs font-normal text-muted">
-            Branch
-            <select
-              value={branchId}
-              onChange={(event) => setBranchId(event.target.value)}
-              className="h-10 min-w-52 rounded-md border border-line bg-white px-3 text-sm text-foreground outline-none focus:border-brand"
-            >
-              <option value="">All branches</option>
-              {branches.map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {branch.name}
-                  {branch.isDefault ? " | Default" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
         </section>
 
         <section

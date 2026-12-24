@@ -160,7 +160,7 @@ salesRouter.post("/", requireRoles("OWNER", "STAFF"), async (request, response) 
       ledgerLines.push({ code: "4000", credit: subtotal, description: "Gross sales revenue" });
       if (input.tax > 0) ledgerLines.push({ code: "2100", credit: input.tax, description: "Sales tax payable" });
       if (saleCost > 0) ledgerLines.push({ code: "5000", debit: saleCost, description: "Cost of goods sold" }, { code: "1200", credit: saleCost, description: "Inventory relieved" });
-      if (total > 0 || saleCost > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "SALE", sourceId: created.id, description: `Sale ${created.number}`, lines: ledgerLines });
+      if (total > 0 || saleCost > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: created.branchId, userId: auth.userId, sourceType: "SALE", sourceId: created.id, description: `Sale ${created.number}`, lines: ledgerLines });
       await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "SALE_POSTED", entityType: "Sale", entityId: created.id, after: { number: created.number, total, lineCount: lines.length, paid } });
       return created;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -272,7 +272,7 @@ salesRouter.post("/returns/:returnId/resolve-request", requireStaffAccess("SENIO
     if (refundAmount > 0) journal.push({ code: "2200", credit: refundAmount, description: "Refund payable pending payment confirmation" });
     if (Number(requestRecord.total) > refundAmount) journal.push({ code: "1100", credit: Number(requestRecord.total) - refundAmount, description: "Customer account credit" });
     if (cost > 0) journal.push({ code: "1200", debit: cost, description: "Restocked returned goods" }, { code: "5000", credit: cost, description: "Reverse cost of goods sold" });
-    if (Number(requestRecord.total) > 0 || cost > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "SALE_RETURN", sourceId: requestRecord.id, description: `Return ${requestRecord.reference}`, lines: journal });
+    if (Number(requestRecord.total) > 0 || cost > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: requestRecord.sale.branchId, userId: auth.userId, sourceType: "SALE_RETURN", sourceId: requestRecord.id, description: `Return ${requestRecord.reference}`, lines: journal });
     const allReturns = await transaction.saleReturn.findMany({ where: { saleId: requestRecord.saleId, status: { in: ["COMPLETED", "REQUESTED"] } }, include: { lines: { select: { saleLineId: true, quantity: true } } } });
     const fullReturn = requestRecord.sale.lines.every((line) => allReturns.filter((entry) => entry.status === "COMPLETED").flatMap((entry) => entry.lines).filter((item) => item.saleLineId === line.id).reduce((sum, item) => sum + Number(item.quantity), 0) >= Number(line.quantity));
     await transaction.sale.update({ where: { id: requestRecord.saleId }, data: { status: fullReturn ? "RETURNED" : "PARTIALLY_RETURNED" } });
@@ -338,7 +338,7 @@ salesRouter.post("/:saleId/returns", requireStaffAccess("SENIOR_STAFF"), async (
     if (refundAmount > 0) returnJournal.push({ code: "2200", credit: refundAmount, description: "Refund payable pending payment confirmation" });
     if (proportionalNet > refundAmount) returnJournal.push({ code: "1100", credit: proportionalNet - refundAmount, description: "Customer receivable credit" });
     if (returnCost > 0) returnJournal.push({ code: "1200", debit: returnCost, description: "Restocked returned goods" }, { code: "5000", credit: returnCost, description: "Reverse cost of goods sold" });
-    if (proportionalNet > 0 || returnCost > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "SALE_RETURN", sourceId: returned.id, description: `Return ${returned.reference}`, lines: returnJournal });
+    if (proportionalNet > 0 || returnCost > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: sale.branchId, userId: auth.userId, sourceType: "SALE_RETURN", sourceId: returned.id, description: `Return ${returned.reference}`, lines: returnJournal });
     const refreshedLines = await transaction.saleLine.findMany({ where: { saleId: sale.id }, include: { returns: { where: { saleReturn: { status: "COMPLETED" } }, select: { quantity: true } } } });
     const fullyReturned = refreshedLines.every((line) => line.returns.reduce((sum, item) => sum + Number(item.quantity), 0) >= Number(line.quantity));
     await transaction.sale.update({ where: { id: sale.id }, data: { status: fullyReturned ? "RETURNED" : "PARTIALLY_RETURNED" } });
@@ -357,7 +357,8 @@ salesRouter.post("/returns/:returnId/approve-refund", requireStaffAccess("SENIOR
   const updated = await prisma.$transaction(async (transaction) => {
     const result = await transaction.refund.update({ where: { id: refund.id }, data: { status: "SUCCEEDED" } });
     const cashCode = refund.method === "CASH" ? "1000" : "1010";
-    await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "REFUND", sourceId: refund.id, description: `Refund ${refund.reference}`, lines: [{ code: "2200", debit: refund.amount, description: "Clear approved refund payable" }, { code: cashCode, credit: refund.amount, description: "Refund paid to customer" }] });
+    const refundSale = await transaction.sale.findUniqueOrThrow({ where: { id: refund.saleId }, select: { branchId: true } });
+    await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: refundSale.branchId, userId: auth.userId, sourceType: "REFUND", sourceId: refund.id, description: `Refund ${refund.reference}`, lines: [{ code: "2200", debit: refund.amount, description: "Clear approved refund payable" }, { code: cashCode, credit: refund.amount, description: "Refund paid to customer" }] });
     await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "REFUND_APPROVED", entityType: "Refund", entityId: refund.id, before: { status: "PENDING" }, after: { status: "SUCCEEDED", amount: refund.amount.toString() }, reason: refund.reason });
     return result;
   });
@@ -421,7 +422,7 @@ salesRouter.post("/shifts/:shiftId/movements", requireRoles("OWNER", "STAFF"), a
     const cashDirection = parsed.data.type === "PAID_IN"
       ? [{ code: "1000", debit: parsed.data.amount }, { code: account.code, credit: parsed.data.amount }]
       : [{ code: account.code, debit: parsed.data.amount }, { code: "1000", credit: parsed.data.amount }];
-    await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "CASH_SHIFT_MOVEMENT", sourceId: created.id, description: parsed.data.reason, lines: cashDirection });
+    await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: shift.branchId, userId: auth.userId, sourceType: "CASH_SHIFT_MOVEMENT", sourceId: created.id, description: parsed.data.reason, lines: cashDirection });
     await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "CASH_SHIFT_MOVEMENT_RECORDED", entityType: "CashMovement", entityId: created.id, after: { type: created.type, amount: created.amount.toString(), reason: created.reason, accountCode: account.code } });
     return created;
   });

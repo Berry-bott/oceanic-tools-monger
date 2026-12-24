@@ -2,18 +2,19 @@ import { apiRequest } from "@/lib/api";
 
 export const financeKeys = {
   all: ["finance"] as const,
-  overview: () => [...financeKeys.all, "overview"] as const,
+  overview: (branchId?: string) => [...financeKeys.all, "overview", branchId ?? "all-branches"] as const,
 };
 
-export async function getFinanceOverview<Expense, Invoice, ProfitLoss, BalanceSheet, Account, Journal>() {
+export async function getFinanceOverview<Expense, Invoice, ProfitLoss, BalanceSheet, Account, Journal>(branchId?: string) {
+  const branchQuery = branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";
   const [expenses, payables, profitLoss, balanceSheet, accounts, journals] =
     await Promise.all([
-      apiRequest<{ data: Expense[] }>("/expenses"),
-      apiRequest<{ data: Invoice[]; summary: { totalOutstanding: number } }>("/payments/payables"),
-      apiRequest<ProfitLoss>("/reports/profit-loss"),
-      apiRequest<BalanceSheet>("/reports/balance-sheet"),
+      apiRequest<{ data: Expense[] }>(`/expenses${branchQuery}`),
+      apiRequest<{ data: Invoice[]; summary: { totalOutstanding: number } }>(`/payments/payables${branchQuery}`),
+      apiRequest<ProfitLoss>(`/reports/profit-loss${branchQuery}`),
+      apiRequest<BalanceSheet>(`/reports/balance-sheet${branchQuery ? `${branchQuery}&asOf=${new Date().toISOString().slice(0, 10)}` : ""}`),
       apiRequest<{ data: Account[] }>("/accounting/accounts"),
-      apiRequest<{ data: Journal[] }>("/accounting/journal-entries"),
+      apiRequest<{ data: Journal[] }>(`/accounting/journal-entries${branchQuery}`),
     ]);
 
   return {

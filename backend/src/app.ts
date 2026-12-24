@@ -22,6 +22,8 @@ import { inventoryWorkflowRouter } from "./routes/inventory-workflows.js";
 import { branchesRouter, businessRouter, usersRouter } from "./routes/admin.js";
 import { customerAccountRouter } from "./routes/customer-account.js";
 import { mediaRouter } from "./routes/media.js";
+import { printJobsRouter } from "./routes/print-jobs.js";
+import { printStationsRouter } from "./routes/print-stations.js";
 import { isAllowedFrontendOrigin } from "./lib/frontend-origins.js";
 
 export const app = express();
@@ -78,6 +80,8 @@ app.use("/api/v1/suppliers", suppliersRouter);
 app.use("/api/v1/purchases", purchasesRouter);
 app.use("/api/v1/customers", customersRouter);
 app.use("/api/v1/sales", salesRouter);
+app.use("/api/v1/print-jobs", printJobsRouter);
+app.use("/api/v1/print-stations", printStationsRouter);
 app.use("/api/v1/installments", installmentsRouter);
 app.use("/api/v1/creditors", creditorsRouter);
 app.use("/api/v1/business", businessRouter);

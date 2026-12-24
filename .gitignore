@@ -29,6 +29,15 @@
 .DS_Store
 *.pem
 
+# local database snapshots and inspection artifacts
+/backend/baseline.sql
+/backend/*-diff.sql
+/backend/*-diff.sql~
+/backend/*-introspected.prisma
+/backend/prisma/*-introspected.prisma
+/backend/prisma-inspection.tar.gz
+/backend/prisma/recovery-candidate/
+
 # debug
 npm-debug.log*
 yarn-debug.log*

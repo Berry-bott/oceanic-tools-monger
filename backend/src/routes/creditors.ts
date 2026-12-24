@@ -30,13 +30,17 @@ const outstandingFor = (sale: { total: unknown; payments: { amount: unknown; pay
   return Math.max(0, Number(sale.total) - paid - returned);
 };
 
-creditorsRouter.get("/", requireRoles("OWNER", "STAFF"), async (_request, response) => {
+creditorsRouter.get("/", requireRoles("OWNER", "STAFF"), async (request, response) => {
   const auth = response.locals.auth as AuthContext;
+  const requestedBranchId = typeof request.query.branchId === "string" ? request.query.branchId : undefined;
+  if (auth.role === "STAFF" && requestedBranchId && requestedBranchId !== auth.branchId) throw new ApiError(403, "You can only view creditor balances for your assigned branch.", "BRANCH_ACCESS_DENIED");
+  const branchId = auth.role === "STAFF" ? auth.branchId ?? "__unassigned__" : requestedBranchId;
+  if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, businessId: auth.businessId }, select: { id: true } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
   const customers = await prisma.customer.findMany({
-    where: { businessId: auth.businessId, isCreditor: true },
+    where: { businessId: auth.businessId, isCreditor: true, ...(branchId ? { sales: { some: { branchId, status: { not: "CANCELLED" } } } } : {}) },
     include: {
       sales: {
-        where: { status: { not: "CANCELLED" } },
+        where: { status: { not: "CANCELLED" }, ...(branchId ? { branchId } : {}) },
         include: { branch: { select: { id: true, name: true } }, payments: { include: { payment: { select: { status: true } } } }, returns: { select: { total: true } }, lines: { select: { productName: true, quantity: true } } },
         orderBy: { createdAt: "desc" },
       },

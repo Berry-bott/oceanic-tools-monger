@@ -1,6 +1,6 @@
 import { apiRequest } from "@/lib/api";
 
-export const creditorKeys = { all: ["creditors"] as const };
+export const creditorKeys = { all: ["creditors"] as const, list: (branchId?: string) => [...creditorKeys.all, branchId ?? "all-branches"] as const };
 
 export type Creditor = {
   id: string;
@@ -31,8 +31,8 @@ export type CreditorSale = {
   returns: { total: number | string }[];
 };
 
-export function getCreditors() {
-  return apiRequest<{ data: Creditor[] }>("/creditors");
+export function getCreditors(branchId?: string) {
+  return apiRequest<{ data: Creditor[] }>(`/creditors${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ""}`);
 }
 
 export function createCreditor(input: Record<string, unknown>) {

@@ -29,6 +29,7 @@ export type LedgerLine = { code: string; debit?: number | Prisma.Decimal; credit
 
 export async function postLedgerEntry(transaction: PrismaTypes.TransactionClient, input: {
   businessId: string;
+  branchId?: string | null;
   userId?: string | null;
   sourceType: string;
   sourceId: string;
@@ -47,6 +48,7 @@ export async function postLedgerEntry(transaction: PrismaTypes.TransactionClient
   const entry = await transaction.journalEntry.create({
     data: {
       businessId: input.businessId,
+      branchId: input.branchId ?? null,
       createdById: input.userId ?? (await transaction.user.findFirstOrThrow({ where: { businessId: input.businessId, role: "OWNER" }, select: { id: true } })).id,
       reference: `JRN-${randomUUID().slice(0, 12).toUpperCase()}`,
       sourceType: input.sourceType,

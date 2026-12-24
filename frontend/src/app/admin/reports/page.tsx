@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useCurrentUser } from "@/hooks/queries/use-current-user";
-import { useBranches } from "@/hooks/queries/use-branches";
+import { useBranchStore } from "@/stores/branch.store";
 import { AdminEmptyState } from "@/components/admin-empty-state";
 import { AdminTableSkeleton } from "@/components/admin-loading-skeleton";
 import { adminReportOptions, downloadAdminReport, getAdminReport, type AdminReportPath } from "@/services/reports/reports.service";
@@ -185,12 +185,10 @@ function SalesPerformance({ report, from, to, currency, branchSelected }: { repo
 
 export default function ReportsPage() {
   const user = useCurrentUser();
-  const branchesQuery = useBranches<{ id: string; name: string; isDefault?: boolean }>();
   const [path, setPath] = useState<AdminReportPath>("weekly-performance");
   const [from, setFrom] = useState(() => { const date = new Date(); date.setDate(date.getDate() - 29); return date.toLocaleDateString("en-CA"); });
   const [to, setTo] = useState(today);
-  const [branchId, setBranchId] = useState("");
-  const [branchInitialized, setBranchInitialized] = useState(false);
+  const branchId = useBranchStore((state) => state.selectedBranchId);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const option = adminReportOptions.find((item) => item.path === path)!;
@@ -201,23 +199,12 @@ export default function ReportsPage() {
     if (option.branch && branchId) query.set("branchId", branchId);
     return query;
   }, [option, path, from, to, branchId]);
-  const reportQuery = useQuery({ queryKey: ["admin-report", path, params.toString()], queryFn: () => getAdminReport<ReportResponse>(path, params), enabled: canView(user.data?.user.role) });
+  const reportQuery = useQuery({ queryKey: ["admin-report", path, params.toString()], queryFn: () => getAdminReport<ReportResponse>(path, params), enabled: canView(user.data?.user.role) && (!option.branch || Boolean(branchId)) });
   const report = reportQuery.data ?? {};
   const weekly = path === "weekly-performance" && report.data && typeof report.data === "object" && !Array.isArray(report.data) ? report.data as DataRow : {};
   const summary = (report.summary && typeof report.summary === "object" ? report.summary : {}) as DataRow;
   const data = Array.isArray(report.data) ? report.data as DataRow[] : [];
   const currency = String(summary.currency ?? weekly.currency ?? "NGN");
-
-  useEffect(() => {
-    const currentUser = user.data?.user;
-    const branches = branchesQuery.data?.data ?? [];
-    if (branchInitialized || !currentUser || !branches.length) return;
-    const initialBranch = currentUser.role === "STAFF"
-      ? currentUser.branchId ?? ""
-      : branches.find((branch) => branch.isDefault)?.id ?? branches[0]?.id ?? "";
-    setBranchId(initialBranch);
-    setBranchInitialized(true);
-  }, [user.data, branchesQuery.data, branchInitialized]);
 
   async function exportReport(format: "csv" | "xlsx" | "pdf") {
     setExporting(true);
@@ -250,7 +237,7 @@ export default function ReportsPage() {
         <label className="grid gap-1 text-sm">Report<select value={path} onChange={(event) => setPath(event.target.value as AdminReportPath)} className="h-10 rounded-md border border-line px-3">{adminReportOptions.map((item) => <option key={item.path} value={item.path}>{item.label}</option>)}</select></label>
         {option.dated && <label className="grid gap-1 text-sm">{path === "balance-sheet" ? "As at" : "From"}<input type="date" value={path === "balance-sheet" ? to : from} onChange={(event) => path === "balance-sheet" ? setTo(event.target.value) : setFrom(event.target.value)} className="h-10 rounded-md border border-line px-3" /></label>}
         {option.dated && path !== "balance-sheet" && <label className="grid gap-1 text-sm">To<input type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} className="h-10 rounded-md border border-line px-3" /></label>}
-        {option.branch && <label className="grid gap-1 text-sm">Branch<select value={branchId} disabled={user.data?.user.role === "STAFF"} onChange={(event) => setBranchId(event.target.value)} className="h-10 rounded-md border border-line px-3 disabled:bg-canvas">{user.data?.user.role === "OWNER" && <option value="">All branches</option>}{(branchesQuery.data?.data ?? []).filter((branch) => user.data?.user.role !== "STAFF" || branch.id === user.data.user.branchId).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>}
+        {option.branch && <p className="m-0 self-end rounded-lg border border-line bg-[#fafcfb] px-3 py-2 text-sm text-muted">Branch scope follows Overview</p>}
       </section>
 
       {reportQuery.error && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{reportQuery.error.message}</p>}
@@ -301,7 +288,7 @@ export default function ReportsPage() {
           <SummaryCard label="Supplier credits" value={Number(summary.credits ?? 0)} currency={currency} />
         </section>
         <section className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">{[["Not overdue", summary.current], ["1 to 30 days", summary.days1to30], ["31 to 60 days", summary.days31to60], ["61 to 90 days", summary.days61to90], ["Over 90 days", summary.over90]].map(([label, value]) => <SummaryCard key={String(label)} label={String(label)} value={Number(value ?? 0)} currency={currency} />)}</section>
-        <section className="overflow-hidden rounded-xl border border-line bg-white"><div className="border-b border-line p-4"><h2 className="m-0 text-base font-semibold">Supplier balances</h2><p className="mb-0 mt-1 text-sm text-muted">All branches, as of today. Outstanding amounts include supplier credits and successful payments.</p></div><ReportTable rows={data} currency={currency} emptyText="No supplier bills are recorded." /></section>
+        <section className="overflow-hidden rounded-xl border border-line bg-white"><div className="border-b border-line p-4"><h2 className="m-0 text-base font-semibold">Supplier balances</h2><p className="mb-0 mt-1 text-sm text-muted">Selected branch, as of today. Outstanding amounts include supplier credits and successful payments.</p></div><ReportTable rows={data} currency={currency} emptyText="No supplier bills are recorded." /></section>
       </>}
 
       {path === "stock-operations" && !reportQuery.isLoading && !reportQuery.error && <>

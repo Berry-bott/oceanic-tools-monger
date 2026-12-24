@@ -18,8 +18,8 @@ export async function getInventoryOverview<Summary, Movement, Transfer, Count, L
   const [summary, movements, transfers, counts, lots] = await Promise.all([
     apiRequest<Summary>(`/inventory/summary${suffix}`),
     apiRequest<{ data: Movement[] }>(`/inventory/movements${movementSuffix}`),
-    apiRequest<{ data: Transfer[] }>("/inventory/transfers"),
-    apiRequest<{ data: Count[] }>("/inventory/counts"),
+    apiRequest<{ data: Transfer[] }>(`/inventory/transfers${branchQuery ? `?${branchQuery}` : ""}`),
+    apiRequest<{ data: Count[] }>(`/inventory/counts${branchQuery ? `?${branchQuery}` : ""}`),
     branchId
       ? apiRequest<{ data: Lot[] }>(`/inventory/lots?branchId=${encodeURIComponent(branchId)}`)
       : Promise.resolve({ data: [] as Lot[] }),

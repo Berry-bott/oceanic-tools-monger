@@ -283,12 +283,16 @@ function trackedOrderData(order: Awaited<ReturnType<typeof getPublicOnlineOrderD
 }
 
 onlineOrdersRouter.use(requireAuth, requireStaffAccess("SENIOR_STAFF"));
-onlineOrdersRouter.get("/return-count", requireRoles("OWNER", "STAFF"), async (_request, response) => {
+onlineOrdersRouter.get("/return-count", requireRoles("OWNER", "STAFF"), async (request, response) => {
   const auth = response.locals.auth as AuthContext;
+  const requestedBranchId = typeof request.query.branchId === "string" ? request.query.branchId : undefined;
+  if (auth.role === "STAFF" && requestedBranchId && requestedBranchId !== auth.branchId) throw new ApiError(403, "You can only view online returns for your assigned branch.", "BRANCH_ACCESS_DENIED");
+  const branchId = auth.role === "STAFF" ? auth.branchId ?? "__unassigned__" : requestedBranchId;
+  if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, businessId: auth.businessId }, select: { id: true } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
   const count = await prisma.saleReturn.count({
     where: {
       status: "REQUESTED",
-      sale: { businessId: auth.businessId, channel: "ONLINE", ...(auth.role === "STAFF" ? { branchId: auth.branchId ?? "__unassigned__" } : {}) },
+      sale: { businessId: auth.businessId, channel: "ONLINE", ...(branchId ? { branchId } : {}) },
     },
   });
   response.json({ data: { count } });
@@ -1090,7 +1094,7 @@ async function completeOnlineOrderPayment(
       if (Number(liveOrder.deliveryFee) > 0) ledgerLines.push({ code: "4200", credit: Number(liveOrder.deliveryFee), description: "Delivery charge" });
       if (Number(liveOrder.tax) > 0) ledgerLines.push({ code: "2100", credit: Number(liveOrder.tax), description: "Sales tax payable" });
       if (cogs > 0) ledgerLines.push({ code: "5000", debit: cogs, description: "Cost of goods sold" }, { code: "1200", credit: cogs, description: "Inventory relieved" });
-      await postLedgerEntry(transaction, { businessId: liveOrder.businessId, userId: options.userId, sourceType: "ONLINE_SALE", sourceId: sale.id, description: `Online sale ${sale.number}`, lines: ledgerLines });
+      await postLedgerEntry(transaction, { businessId: liveOrder.businessId, branchId: liveOrder.branchId, userId: options.userId, sourceType: "ONLINE_SALE", sourceId: sale.id, description: `Online sale ${sale.number}`, lines: ledgerLines });
       await transaction.payment.update({
         where: { id: payment.id },
         data: {
@@ -1209,7 +1213,8 @@ paystackWebhookRouter.post("/paystack", async (request, response) => {
         await prisma.$transaction(async (transaction) => {
           await transaction.refund.update({ where: { id: refund.id }, data: { status: refundStatus } });
           if (refundStatus === "SUCCEEDED") {
-            await postLedgerEntry(transaction, { businessId: (await transaction.sale.findUniqueOrThrow({ where: { id: refund.saleId }, select: { businessId: true } })).businessId, userId: refund.userId, sourceType: "REFUND", sourceId: refund.id, description: `Paystack refund ${refund.reference} completed`, lines: [{ code: "2200", debit: refund.amount, description: "Clear confirmed customer refund payable" }, { code: "1010", credit: refund.amount, description: "Refund paid through Paystack" }] });
+            const refundSale = await transaction.sale.findUniqueOrThrow({ where: { id: refund.saleId }, select: { businessId: true, branchId: true } });
+            await postLedgerEntry(transaction, { businessId: refundSale.businessId, branchId: refundSale.branchId, userId: refund.userId, sourceType: "REFUND", sourceId: refund.id, description: `Paystack refund ${refund.reference} completed`, lines: [{ code: "2200", debit: refund.amount, description: "Clear confirmed customer refund payable" }, { code: "1010", credit: refund.amount, description: "Refund paid through Paystack" }] });
             await writeAudit(transaction, { businessId: (await transaction.sale.findUniqueOrThrow({ where: { id: refund.saleId }, select: { businessId: true } })).businessId, userId: refund.userId, action: "PAYSTACK_REFUND_CONFIRMED", entityType: "Refund", entityId: refund.id, after: { status: "SUCCEEDED", amount: refund.amount.toString(), providerReference: event.data?.refund_reference } });
           }
         });

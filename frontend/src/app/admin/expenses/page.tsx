@@ -11,13 +11,12 @@ import { AdminDialogPanel } from "@/components/admin-motion";
 import { AppErrorModal } from "@/components/app-error-modal";
 import { AppSuccessModal } from "@/components/app-success-modal";
 import { useCurrentUser } from "@/hooks/queries/use-current-user";
-import { useBranches } from "@/hooks/queries/use-branches";
+import { useBranchStore } from "@/stores/branch.store";
 import { useRecordExpense } from "@/hooks/mutations/use-finance-mutations";
 import { apiRequest } from "@/lib/api";
 import { financeKeys } from "@/services/finance/finance.service";
 import { smartSearchMatch } from "@/lib/smart-search";
 
-type Branch = { id: string; name: string };
 type Expense = {
   id: string;
   category: string;
@@ -58,11 +57,11 @@ const paymentLabel = (value: string) => value.toLowerCase().replaceAll("_", " ")
 export default function ExpensesPage() {
   const currentUser = useCurrentUser();
   const user = currentUser.data?.user;
-  const branchesQuery = useBranches<Branch>(user?.role === "OWNER");
+  const branchId = useBranchStore((state) => state.selectedBranchId);
   const expensesQuery = useQuery({
-    queryKey: [...financeKeys.all, "expenses"],
-    queryFn: () => apiRequest<{ data: Expense[] }>("/expenses"),
-    enabled: user?.role === "OWNER",
+    queryKey: [...financeKeys.all, "expenses", branchId],
+    queryFn: () => apiRequest<{ data: Expense[] }>(`/expenses${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ""}`),
+    enabled: user?.role === "OWNER" && Boolean(branchId),
   });
   const recordExpense = useRecordExpense();
   const [category, setCategory] = useState("Staff payment");
@@ -72,7 +71,6 @@ export default function ExpensesPage() {
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const expenses = expensesQuery.data?.data ?? noExpenses;
   const currency = "NGN";
-  const branches = branchesQuery.data?.data ?? [];
   const visibleExpenses = useMemo(() => {
     return expenses.filter((expense) =>
       smartSearchMatch(
@@ -116,7 +114,7 @@ export default function ExpensesPage() {
         amount: Number(form.get("amount")),
         method: form.get("method"),
         reference: form.get("reference"),
-        branchId: form.get("branchId") || undefined,
+        branchId,
         incurredAt: form.get("incurredAt") || undefined,
       });
       formElement.reset();
@@ -214,9 +212,7 @@ export default function ExpensesPage() {
                   <select className={inputClass} name="method" defaultValue="BANK_TRANSFER"><option value="BANK_TRANSFER">Bank transfer</option><option value="CASH">Cash</option><option value="CARD">Card</option><option value="OTHER">Other</option></select>
                 </label>
                 <label className={fieldClass}>Payment reference<input className={inputClass} name="reference" required maxLength={80} placeholder="Receipt, transfer, or voucher number" /></label>
-                <label className={fieldClass}>Branch
-                  <select className={inputClass} name="branchId" defaultValue=""><option value="">Business-wide</option>{branches.map((branch: Branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select>
-                </label>
+                <input type="hidden" name="branchId" value={branchId} />
                 <label className={fieldClass}>Expense date<input className={inputClass} name="incurredAt" type="date" defaultValue={today()} /></label>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">

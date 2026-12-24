@@ -275,7 +275,13 @@ reportsRouter.get("/stock-operations", async (request, response) => {
 
 reportsRouter.get("/receivables-aging", async (request, response) => {
   const auth = response.locals.auth as AuthContext;
-  const sales = await prisma.sale.findMany({ where: { businessId: auth.businessId, customerId: { not: null }, status: { not: "CANCELLED" } }, include: { payments: { include: { payment: { select: { status: true } } } }, returns: { select: { total: true } }, customer: { select: { name: true } } } });
+  const parsed = z.object({ branchId: z.string().optional() }).safeParse(request.query);
+  if (!parsed.success) throw new ApiError(400, "Invalid branch filter.", "INVALID_REPORT_FILTER", parsed.error.issues);
+  const requestedBranchId = parsed.data.branchId;
+  if (auth.role === "STAFF" && (!auth.branchId || (requestedBranchId && requestedBranchId !== auth.branchId))) throw new ApiError(403, "You can only view reports for your assigned branch.", "BRANCH_ACCESS_DENIED");
+  const branchId = auth.role === "STAFF" ? auth.branchId : requestedBranchId;
+  if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, businessId: auth.businessId }, select: { id: true } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
+  const sales = await prisma.sale.findMany({ where: { businessId: auth.businessId, ...(branchId ? { branchId } : {}), customerId: { not: null }, status: { not: "CANCELLED" } }, include: { payments: { include: { payment: { select: { status: true } } } }, returns: { select: { total: true } }, customer: { select: { name: true } } } });
   const now = Date.now();
   const buckets = { current: 0, days1to30: 0, days31to60: 0, days61to90: 0, over90: 0 };
   const rows = sales.map((sale) => {
@@ -294,7 +300,13 @@ reportsRouter.get("/receivables-aging", async (request, response) => {
 
 reportsRouter.get("/payables-aging", async (request, response) => {
   const auth = response.locals.auth as AuthContext;
-  const invoices = await prisma.supplierInvoice.findMany({ where: { businessId: auth.businessId }, include: { supplier: { select: { name: true } }, allocations: { include: { payment: { select: { status: true } } } }, returns: { select: { creditAmount: true } } } });
+  const parsed = z.object({ branchId: z.string().optional() }).safeParse(request.query);
+  if (!parsed.success) throw new ApiError(400, "Invalid branch filter.", "INVALID_REPORT_FILTER", parsed.error.issues);
+  const requestedBranchId = parsed.data.branchId;
+  if (auth.role === "STAFF" && (!auth.branchId || (requestedBranchId && requestedBranchId !== auth.branchId))) throw new ApiError(403, "You can only view reports for your assigned branch.", "BRANCH_ACCESS_DENIED");
+  const branchId = auth.role === "STAFF" ? auth.branchId : requestedBranchId;
+  if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, businessId: auth.businessId }, select: { id: true } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
+  const invoices = await prisma.supplierInvoice.findMany({ where: { businessId: auth.businessId, ...(branchId ? { OR: [{ purchaseOrder: { branchId } }, { goodsReceipt: { branchId } }] } : {}) }, include: { supplier: { select: { name: true } }, allocations: { include: { payment: { select: { status: true } } } }, returns: { select: { creditAmount: true } } } });
   const now = Date.now();
   const buckets = { current: 0, days1to30: 0, days31to60: 0, days61to90: 0, over90: 0 };
   const rows = invoices.map((invoice) => {
@@ -349,9 +361,11 @@ reportsRouter.get("/customer-payments", async (request, response) => {
 
 reportsRouter.get("/supplier-balances", async (request, response) => {
   const auth = response.locals.auth as AuthContext;
+  const branchId = typeof request.query.branchId === "string" ? request.query.branchId : undefined;
+  if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, businessId: auth.businessId }, select: { id: true } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
   const business = await prisma.business.findUniqueOrThrow({ where: { id: auth.businessId }, select: { currency: true } });
   const invoices = await prisma.supplierInvoice.findMany({
-    where: { businessId: auth.businessId },
+    where: { businessId: auth.businessId, ...(branchId ? { OR: [{ purchaseOrder: { branchId } }, { goodsReceipt: { branchId } }] } : {}) },
     include: { supplier: { select: { id: true, name: true } }, allocations: { include: { payment: { select: { status: true } } } }, returns: { select: { creditAmount: true } } },
   });
   const now = Date.now();
@@ -398,7 +412,8 @@ reportsRouter.get("/purchase-cohort", async (request, response) => {
   const auth = response.locals.auth as AuthContext;
   const business = await prisma.business.findUniqueOrThrow({ where: { id: auth.businessId }, select: { timezone: true } });
   const range = parseRange(request.query, business.timezone);
-  const receipts = await prisma.goodsReceiptLine.findMany({ where: { goodsReceipt: { purchaseOrder: { businessId: auth.businessId }, receivedAt: { gte: range.start, lt: range.end } } }, include: { product: { select: { id: true, name: true, sku: true, costPrice: true } }, goodsReceipt: { select: { reference: true, receivedAt: true } } } });
+  if (range.branchId && !await prisma.branch.findFirst({ where: { id: range.branchId, businessId: auth.businessId }, select: { id: true } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
+  const receipts = await prisma.goodsReceiptLine.findMany({ where: { goodsReceipt: { purchaseOrder: { businessId: auth.businessId }, ...(range.branchId ? { branchId: range.branchId } : {}), receivedAt: { gte: range.start, lt: range.end } } }, include: { product: { select: { id: true, name: true, sku: true, costPrice: true } }, goodsReceipt: { select: { reference: true, receivedAt: true } } } });
   const byProduct = new Map<string, { product: string; sku: string; received: number; receiptValue: number; unitCost: number }>();
   for (const line of receipts) {
     const entry = byProduct.get(line.productId) ?? { product: line.product.name, sku: line.product.sku, received: 0, receiptValue: 0, unitCost: 0 };
@@ -409,10 +424,10 @@ reportsRouter.get("/purchase-cohort", async (request, response) => {
   }
   const rows = [];
   for (const [productId, cohort] of byProduct) {
-    const sold = await prisma.saleLine.aggregate({ where: { productId, sale: { businessId: auth.businessId, createdAt: { gte: range.start, lt: range.end }, status: { not: "CANCELLED" } } }, _sum: { quantity: true, lineTotal: true } });
+    const sold = await prisma.saleLine.aggregate({ where: { productId, sale: { businessId: auth.businessId, ...(range.branchId ? { branchId: range.branchId } : {}), createdAt: { gte: range.start, lt: range.end }, status: { not: "CANCELLED" } } }, _sum: { quantity: true, lineTotal: true } });
     const quantitySold = Number(sold._sum.quantity ?? 0);
     const revenue = Number(sold._sum.lineTotal ?? 0);
-    const currentBalance = await prisma.stockBalance.aggregate({ where: { productId, branch: { businessId: auth.businessId } }, _sum: { onHand: true } });
+    const currentBalance = await prisma.stockBalance.aggregate({ where: { productId, branch: { businessId: auth.businessId, ...(range.branchId ? { id: range.branchId } : {}) } }, _sum: { onHand: true } });
     const remaining = Math.min(cohort.received, Number(currentBalance._sum.onHand ?? 0));
     const costOfSold = Math.max(0, cohort.receiptValue - remaining * cohort.unitCost);
     rows.push({ productId, ...cohort, quantitySold, attributableRevenue: revenue, costOfSold, grossProfit: revenue - costOfSold, remainingQuantityEstimate: remaining, remainingValueEstimate: remaining * cohort.unitCost });
@@ -425,7 +440,9 @@ reportsRouter.get("/profit-loss", async (request, response) => {
   const auth = response.locals.auth as AuthContext;
   const business = await prisma.business.findUniqueOrThrow({ where: { id: auth.businessId }, select: { timezone: true, currency: true } });
   const range = parseRange(request.query, business.timezone);
-  const lines = await prisma.journalLine.groupBy({ by: ["accountId"], where: { journalEntry: { businessId: auth.businessId, status: "POSTED", postingDate: { gte: range.start, lt: range.end } } }, _sum: { debit: true, credit: true } });
+  const branchId = auth.role === "STAFF" ? auth.branchId ?? "__unassigned__" : range.branchId;
+  if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, businessId: auth.businessId } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
+  const lines = await prisma.journalLine.groupBy({ by: ["accountId"], where: { journalEntry: { businessId: auth.businessId, ...(branchId ? { branchId } : {}), status: "POSTED", postingDate: { gte: range.start, lt: range.end } } }, _sum: { debit: true, credit: true } });
   const accounts = await prisma.account.findMany({ where: { businessId: auth.businessId, id: { in: lines.map((line) => line.accountId) } }, orderBy: { code: "asc" } });
   const byId = new Map(lines.map((line) => [line.accountId, line]));
   const data = accounts.map((account) => {
@@ -493,11 +510,13 @@ reportsRouter.get("/expenses", async (request, response) => {
 reportsRouter.get("/balance-sheet", async (request, response) => {
   const auth = response.locals.auth as AuthContext;
   const business = await prisma.business.findUniqueOrThrow({ where: { id: auth.businessId }, select: { timezone: true, currency: true } });
-  const parsed = z.object({ asOf: z.iso.date().optional() }).safeParse(request.query);
+  const parsed = z.object({ asOf: z.iso.date().optional(), branchId: z.string().optional() }).safeParse(request.query);
   if (!parsed.success) throw new ApiError(400, "Use YYYY-MM-DD for the balance sheet date.", "INVALID_DATE", parsed.error.issues);
   const asOfDate = parsed.data.asOf ?? new Intl.DateTimeFormat("en-CA", { timeZone: business.timezone }).format(new Date());
   const through = new Date(zonedMidnight(asOfDate, business.timezone).getTime() + 86_400_000);
-  const lines = await prisma.journalLine.groupBy({ by: ["accountId"], where: { journalEntry: { businessId: auth.businessId, status: "POSTED", postingDate: { lt: through } } }, _sum: { debit: true, credit: true } });
+  const branchId = auth.role === "STAFF" ? auth.branchId ?? "__unassigned__" : parsed.data.branchId;
+  if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, businessId: auth.businessId } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
+  const lines = await prisma.journalLine.groupBy({ by: ["accountId"], where: { journalEntry: { businessId: auth.businessId, ...(branchId ? { branchId } : {}), status: "POSTED", postingDate: { lt: through } } }, _sum: { debit: true, credit: true } });
   const accounts = await prisma.account.findMany({ where: { businessId: auth.businessId, id: { in: lines.map((line) => line.accountId) } }, orderBy: { code: "asc" } });
   const byId = new Map(lines.map((line) => [line.accountId, line]));
   const accountLines = accounts.map((account) => {
@@ -529,9 +548,10 @@ reportsRouter.get("/cash-flow", async (request, response) => {
   const auth = response.locals.auth as AuthContext;
   const business = await prisma.business.findUniqueOrThrow({ where: { id: auth.businessId }, select: { timezone: true, currency: true } });
   const range = parseRange(request.query, business.timezone);
-  if (range.branchId) throw new ApiError(400, "Cash-flow classification is business-wide because journal entries are not branch-dimensioned.", "BRANCH_FILTER_UNAVAILABLE");
+  const branchId = auth.role === "STAFF" ? auth.branchId ?? "__unassigned__" : range.branchId;
+  if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, businessId: auth.businessId } })) throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
   const entries = await prisma.journalEntry.findMany({
-    where: { businessId: auth.businessId, status: "POSTED", postingDate: { gte: range.start, lt: range.end } },
+    where: { businessId: auth.businessId, ...(branchId ? { branchId } : {}), status: "POSTED", postingDate: { gte: range.start, lt: range.end } },
     select: { id: true, lines: { select: { debit: true, credit: true, account: { select: { code: true, name: true, type: true } } } } },
     orderBy: [{ postingDate: "asc" }, { id: "asc" }],
   });

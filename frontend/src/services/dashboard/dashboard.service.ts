@@ -55,8 +55,8 @@ export async function getDashboardOverview<Dashboard>(args: {
     canSeeFinance ? capture(apiRequest(`/reports/weekly-performance?${previousQuery}`)) : Promise.resolve(undefined),
     canSeeFinance ? capture(apiRequest(`/reports/weekly-performance?${todayQuery}`)) : Promise.resolve(undefined),
     capture(apiRequest(`/inventory/summary${args.branchId ? `?branchId=${encodeURIComponent(args.branchId)}` : ""}`)),
-    canSeeFinance ? capture(apiRequest("/reports/receivables-aging")) : Promise.resolve(undefined),
-    canSeeFinance ? capture(apiRequest("/reports/payables-aging")) : Promise.resolve(undefined),
+    canSeeFinance ? capture(apiRequest(`/reports/receivables-aging${args.branchId ? `?branchId=${encodeURIComponent(args.branchId)}` : ""}`)) : Promise.resolve(undefined),
+    canSeeFinance ? capture(apiRequest(`/reports/payables-aging${args.branchId ? `?branchId=${encodeURIComponent(args.branchId)}` : ""}`)) : Promise.resolve(undefined),
     canSeeFinance ? capture(apiRequest(`/reports/cash-reconciliation?${reportQuery}`)) : Promise.resolve(undefined),
     canSeeOrders ? capture(apiRequest(`/online-orders${args.branchId ? `?branchId=${encodeURIComponent(args.branchId)}` : ""}`)) : Promise.resolve(undefined),
   ]);

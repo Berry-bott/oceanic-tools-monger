@@ -50,13 +50,14 @@ export type ProductDuplicate = Pick<Product, "id" | "sku" | "name"> & {
 
 export const productKeys = {
   all: ["products"] as const,
-  list: (search: string = "", limit?: number) => [...productKeys.all, "list", search, limit ?? "default"] as const,
+  list: (search: string = "", limit?: number, branchId?: string) => [...productKeys.all, "list", search, limit ?? "default", branchId ?? "all-branches"] as const,
 };
 
-export function getProducts(search = "", limit?: number) {
+export function getProducts(search = "", limit?: number, branchId?: string) {
   const params = new URLSearchParams();
   if (search.trim()) params.set("search", search.trim());
   if (limit) params.set("limit", String(limit));
+  if (branchId) params.set("branchId", branchId);
   const query = params.toString();
   return apiRequest<ProductResponse>(`/products${query ? `?${query}` : ""}`);
 }

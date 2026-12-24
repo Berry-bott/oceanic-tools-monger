@@ -68,14 +68,14 @@ const date = (value: string) =>
 export default function InventorySettingsPage() {
   const userQuery = useCurrentUser();
   const user = userQuery.data?.user as User | undefined;
+  const branchId = useBranchStore((state) => state.selectedBranchId);
   const branchesQuery = useBranches<Branch>();
-  const productsQuery = useProducts("");
+  const productsQuery = useProducts("", undefined, branchId, Boolean(user && branchId));
   const branches = branchesQuery.data?.data ?? [];
   const products = productsQuery.data?.data ?? [];
-  const branchId = useBranchStore((state) => state.selectedBranchId);
   const inventoryQuery = useInventoryOverview<unknown, unknown, Transfer, Count, unknown>(
     branchId,
-    Boolean(user),
+    Boolean(user && branchId),
   );
   const workflowMutation = useInventoryWorkflow();
 
@@ -89,6 +89,11 @@ export default function InventorySettingsPage() {
   const [transferDestinationBranchId, setTransferDestinationBranchId] = useState("");
   const [transferProductSearch, setTransferProductSearch] = useState("");
   const [selectedTransferProducts, setSelectedTransferProducts] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setTransferSourceBranchId(branchId);
+    setTransferDestinationBranchId((current) => current === branchId ? "" : current);
+    setSelectedTransferProducts({});
+  }, [branchId]);
   const transferStockQuery = useQuery({
     queryKey: inventoryKeys.summary(transferSourceBranchId),
     queryFn: () => getInventorySummary<TransferStockSummary>(transferSourceBranchId),
@@ -246,12 +251,7 @@ export default function InventorySettingsPage() {
               </div>
               {canManage ? (
                 <form className={formClasses} onSubmit={(event) => void createCount(event)}>
-                  <select name="branch" required defaultValue={branchId}>
-                    <option value="" disabled>Select branch</option>
-                    {branches.map((b) => (
-                      <option value={b.id} key={b.id}>{b.name}</option>
-                    ))}
-                  </select>
+                  <input type="hidden" name="branch" value={branchId} />
                   <div className="grid gap-2">
                     {countLineKeys.map((key, index) => (
                       <div key={key} className="grid grid-cols-[minmax(0,1fr)_130px_auto] gap-2 max-[620px]:grid-cols-1">
@@ -316,24 +316,7 @@ export default function InventorySettingsPage() {
                 <form className={formClasses} onSubmit={(event) => void createTransfer(event)}>
                   <strong>New transfer</strong>
                   <div className="grid grid-cols-2 gap-3 max-[620px]:grid-cols-1">
-                    <select
-                      name="source"
-                      required
-                      aria-label="Source branch"
-                      value={transferSourceBranchId}
-                      onChange={(event) => {
-                        setTransferSourceBranchId(event.target.value);
-                        setSelectedTransferProducts({});
-                      }}
-                    >
-                      <option value="">From branch</option>
-                      {(user.role === "STAFF" && user.branchId
-                        ? branches.filter((branch) => branch.id === user.branchId)
-                        : branches
-                      ).map((b) => (
-                        <option value={b.id} key={b.id}>{b.name}</option>
-                      ))}
-                    </select>
+                    <div className="grid gap-1"><span className="text-xs text-muted">From selected shop</span><strong className="rounded border border-line bg-[#fafcfb] px-3 py-2 text-sm">{branches.find((branch) => branch.id === branchId)?.name ?? "Choose a shop from Overview"}</strong><input type="hidden" name="source" value={branchId} /></div>
                     <select
                       name="destination"
                       required
@@ -462,12 +445,7 @@ export default function InventorySettingsPage() {
               </div>
               {canManage ? (
                 <form className={formClasses} onSubmit={(event) => void createAdjustment(event)}>
-                  <select name="branch" required defaultValue={branchId}>
-                    <option value="" disabled>Select branch</option>
-                    {branches.map((b) => (
-                      <option value={b.id} key={b.id}>{b.name}</option>
-                    ))}
-                  </select>
+                  <input type="hidden" name="branch" value={branchId} />
                   <ProductSearchableSelect
                     products={products}
                     selectedProductId={selectedAdjustmentProductId}

@@ -518,7 +518,7 @@ productsRouter.post("/import/commit", requireStaffAccess("SENIOR_STAFF"), async 
       if (row.duplicateOverrideReason) await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "PRODUCT_DUPLICATE_OVERRIDE", entityType: "Product", entityId: product.id, after: { normalizedName: product.normalizedName }, reason: row.duplicateOverrideReason });
       createdProducts.push(product);
     }
-    if (openingValue > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "OPENING_STOCK_IMPORT", sourceId: `IMPORT-${Date.now()}`, description: "Imported opening stock balances", lines: [{ code: "1200", debit: openingValue }, { code: "3000", credit: openingValue }] });
+    if (openingValue > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId, userId: auth.userId, sourceType: "OPENING_STOCK_IMPORT", sourceId: `IMPORT-${Date.now()}`, description: "Imported opening stock balances", lines: [{ code: "1200", debit: openingValue }, { code: "3000", credit: openingValue }] });
     await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "PRODUCT_IMPORT_COMMITTED", entityType: "ProductImport", entityId: `IMPORT-${Date.now()}`, after: { productCount: createdProducts.length, openingValue } });
     return { products: createdProducts, openingValue };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -529,6 +529,11 @@ productsRouter.get("/", async (request, response) => {
   const auth = response.locals.auth as AuthContext;
   const searchTokens = typeof request.query.search === "string" ? request.query.search.trim().split(/\s+/).filter(Boolean) : [];
   const state = typeof request.query.state === "string" && Object.values(ProductState).includes(request.query.state as ProductState) ? request.query.state as ProductState : undefined;
+  const requestedBranchId = typeof request.query.branchId === "string" ? request.query.branchId : undefined;
+  if (requestedBranchId && !await prisma.branch.findFirst({ where: { id: requestedBranchId, businessId: auth.businessId }, select: { id: true } })) {
+    throw new ApiError(404, "Branch not found.", "BRANCH_NOT_FOUND");
+  }
+  const branchId = auth.role === "STAFF" ? auth.branchId ?? "__unassigned__" : requestedBranchId;
   
   const searchCondition = searchTokens.length > 0 ? {
     AND: searchTokens.map(token => ({
@@ -554,9 +559,10 @@ productsRouter.get("/", async (request, response) => {
     where: {
       businessId: auth.businessId,
       ...(state ? { state } : {}),
+      ...(branchId ? { balances: { some: { branchId } } } : {}),
       ...searchCondition,
     },
-    include: { balances: { where: { branch: { businessId: auth.businessId }, ...(auth.role === "STAFF" ? { branchId: auth.branchId ?? "__unassigned__" } : {}) }, select: { branchId: true, onHand: true, reserved: true } }, productImages: { where: { mediaAsset: { status: "ACTIVE" } }, orderBy: [{ isPrimary: "desc" }, { view: "asc" }, { position: "asc" }], include: productImageInclude }, specifications: { orderBy: { position: "asc" } } },
+    include: { balances: { where: { branch: { businessId: auth.businessId }, ...(branchId ? { branchId } : {}) }, select: { branchId: true, onHand: true, reserved: true } }, productImages: { where: { mediaAsset: { status: "ACTIVE" } }, orderBy: [{ isPrimary: "desc" }, { view: "asc" }, { position: "asc" }], include: productImageInclude }, specifications: { orderBy: { position: "asc" } } },
     orderBy: { name: "asc" },
     take: limit,
   });
@@ -719,7 +725,10 @@ productsRouter.post("/", requireStaffAccess("SENIOR_STAFF"), async (request, res
         openingStockValue += assignment.openingStock * data.costPrice;
       }
     }
-    if (openingStockValue > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "PRODUCT_OPENING_STOCK", sourceId: created.id, description: `Opening stock for ${created.name}`, lines: [{ code: "1200", debit: openingStockValue }, { code: "3000", credit: openingStockValue }] });
+    for (const assignment of branchAssignments) {
+      const branchOpeningValue = assignment.openingStock * data.costPrice;
+      if (branchOpeningValue > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: assignment.branchId, userId: auth.userId, sourceType: "PRODUCT_OPENING_STOCK", sourceId: `${created.id}:${assignment.branchId}`, description: `Opening stock for ${created.name}`, lines: [{ code: "1200", debit: branchOpeningValue }, { code: "3000", credit: branchOpeningValue }] });
+    }
     await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "PRODUCT_CREATED", entityType: "Product", entityId: created.id, after: { name: created.name, sku: created.sku, category: created.category, brand: created.brand, model: created.model, branchIds: branchAssignments.map((item) => item.branchId), openingStockValue } });
     return { product: created, openingStockValue };
   });
@@ -863,7 +872,7 @@ productsRouter.post("/:productId/adjustments", requireStaffAccess("SENIOR_STAFF"
       }
       const movement = await transaction.stockMovement.create({ data: { productId, branchId, userId: auth.userId, type: "ADJUSTMENT", quantity: new Prisma.Decimal(quantity), reason } });
       const cost = Number((Math.abs(quantity) * Number((await transaction.product.findUniqueOrThrow({ where: { id: productId }, select: { costPrice: true } })).costPrice)).toFixed(2));
-      if (cost > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "STOCK_ADJUSTMENT", sourceId: movement.id, description: reason, lines: quantity < 0 ? [{ code: "6000", debit: cost }, { code: "1200", credit: cost }] : [{ code: "1200", debit: cost }, { code: "4900", credit: cost }] });
+      if (cost > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId, userId: auth.userId, sourceType: "STOCK_ADJUSTMENT", sourceId: movement.id, description: reason, lines: quantity < 0 ? [{ code: "6000", debit: cost }, { code: "1200", credit: cost }] : [{ code: "1200", debit: cost }, { code: "4900", credit: cost }] });
       await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "STOCK_ADJUSTMENT_POSTED", entityType: "Product", entityId: productId, after: { branchId, quantity }, reason });
       return movement;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });

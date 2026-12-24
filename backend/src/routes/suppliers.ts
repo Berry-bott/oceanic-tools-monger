@@ -142,7 +142,7 @@ purchasesRouter.post("/:purchaseOrderId/receive", requireRoles("OWNER", "STAFF")
       const supplierInvoice = input.invoice ? await transaction.supplierInvoice.create({ data: { businessId: auth.businessId, supplierId: po.supplierId, purchaseOrderId: po.id, goodsReceiptId: created.id, invoiceNumber: input.invoice.invoiceNumber, totalAmount: input.invoice.totalAmount, dueAt: input.invoice.dueAt } }) : null;
       if (supplierInvoice && input.invoice && input.invoice.amountPaid > 0) {
         const payment = await transaction.payment.create({ data: { businessId: auth.businessId, method: input.invoice.paymentMethod!, status: "SUCCEEDED", amount: input.invoice.amountPaid, reference: input.invoice.paymentReference!, paidAt: new Date(), supplierAllocations: { create: { supplierInvoiceId: supplierInvoice.id, amount: input.invoice.amountPaid } } } });
-        await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "SUPPLIER_PAYMENT", sourceId: payment.id, description: `Payment to supplier invoice ${supplierInvoice.invoiceNumber}`, lines: [{ code: "2000", debit: input.invoice.amountPaid, description: "Reduce accounts payable" }, { code: input.invoice.paymentMethod === "CASH" ? "1000" : "1010", credit: input.invoice.amountPaid, description: "Supplier payment" }] });
+        await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: po.branchId, userId: auth.userId, sourceType: "SUPPLIER_PAYMENT", sourceId: payment.id, description: `Payment to supplier invoice ${supplierInvoice.invoiceNumber}`, lines: [{ code: "2000", debit: input.invoice.amountPaid, description: "Reduce accounts payable" }, { code: input.invoice.paymentMethod === "CASH" ? "1000" : "1010", credit: input.invoice.amountPaid, description: "Supplier payment" }] });
         await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "SUPPLIER_PAYMENT_RECORDED", entityType: "Payment", entityId: payment.id, after: { invoiceId: supplierInvoice.id, amount: input.invoice.amountPaid, method: input.invoice.paymentMethod } });
       }
       const receivedValue = Number(input.lines.reduce((sum, line) => sum + line.acceptedQuantity * line.unitCost, 0).toFixed(2));
@@ -156,7 +156,7 @@ purchasesRouter.post("/:purchaseOrderId/receive", requireRoles("OWNER", "STAFF")
         } else {
           ledgerLines.push({ code: "2050", credit: receivedValue, description: "Received goods awaiting supplier invoice" });
         }
-        await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "GOODS_RECEIPT", sourceId: created.id, description: `Goods receipt ${created.reference}`, lines: ledgerLines });
+        await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: created.branchId, userId: auth.userId, sourceType: "GOODS_RECEIPT", sourceId: created.id, description: `Goods receipt ${created.reference}`, lines: ledgerLines });
       }
       const updatedLines = await transaction.purchaseOrderLine.findMany({ where: { purchaseOrderId: po.id }, include: { receiptLines: { select: { acceptedQuantity: true, rejectedQuantity: true } } } });
       const fullyReceived = updatedLines.every((line) => line.receiptLines.reduce((sum, item) => sum + Number(item.acceptedQuantity) + Number(item.rejectedQuantity), 0) >= Number(line.orderedQuantity));
@@ -221,7 +221,7 @@ suppliersRouter.post("/:supplierId/returns", requireRoles("OWNER", "STAFF"), asy
       await takeFefoLots(transaction, { productId: line.product.id, branchId: branch.id, quantity: line.quantity, includeExpired: true });
       await transaction.stockMovement.create({ data: { productId: line.product.id, branchId: branch.id, userId: auth.userId, type: "SUPPLIER_RETURN", quantity: new Prisma.Decimal(line.quantity).negated(), unitCost: line.unitCost, reference: returned.reference, reason: parsed.data.reason } });
     }
-    if (total > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, userId: auth.userId, sourceType: "SUPPLIER_RETURN", sourceId: returned.id, description: `Supplier credit note ${returned.reference}`, lines: [{ code: "2000", debit: total, description: "Reduce accounts payable" }, { code: "1200", credit: total, description: "Inventory returned to supplier" }] });
+    if (total > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: returned.branchId, userId: auth.userId, sourceType: "SUPPLIER_RETURN", sourceId: returned.id, description: `Supplier credit note ${returned.reference}`, lines: [{ code: "2000", debit: total, description: "Reduce accounts payable" }, { code: "1200", credit: total, description: "Inventory returned to supplier" }] });
     await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "SUPPLIER_RETURN_POSTED", entityType: "SupplierReturn", entityId: returned.id, after: { reference: returned.reference, creditAmount: total }, reason: parsed.data.reason });
     return returned;
   }, { isolationLevel: "Serializable" });

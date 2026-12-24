@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBranches } from "@/hooks/queries/use-branches";
+import { useBranchStore } from "@/stores/branch.store";
 import { useCurrentUser } from "@/hooks/queries/use-current-user";
 import { useBusiness } from "@/hooks/queries/use-business";
 import { useProducts } from "@/hooks/queries/use-products";
@@ -17,7 +17,6 @@ import { recordCustomerPayment, customerKeys } from "@/services/customers/custom
 import { creditorKeys, createCreditor, getCreditors, type Creditor, type CreditorSale } from "@/services/customers/creditor.service";
 import { smartSearchMatch } from "@/lib/smart-search";
 
-type Branch = { id: string; name: string; isDefault: boolean };
 type Product = { id: string; name: string; sku: string; unit: string; state: string; sellingPrice: string | number };
 type DraftLine = { productId: string; quantity: string; unitPrice: string };
 type Filter = "ALL" | "OWING" | "OVERDUE";
@@ -42,10 +41,9 @@ export default function CreditorsPage() {
   const userQuery = useCurrentUser();
   const user = userQuery.data?.user;
   const businessQuery = useBusiness<{ currency: string }>();
-  const branchesQuery = useBranches<Branch>(user?.role === "OWNER");
-  const productsQuery = useProducts("");
-  const creditorsQuery = useQuery({ queryKey: creditorKeys.all, queryFn: getCreditors, enabled: user?.role === "OWNER", staleTime: 30_000 });
-  const branches = branchesQuery.data?.data ?? [];
+  const branchId = useBranchStore((state) => state.selectedBranchId);
+  const productsQuery = useProducts("", undefined, branchId, Boolean(user && branchId));
+  const creditorsQuery = useQuery({ queryKey: creditorKeys.list(branchId), queryFn: () => getCreditors(branchId), enabled: user?.role === "OWNER" && Boolean(branchId), staleTime: 30_000 });
   const products = (productsQuery.data?.data ?? []).filter((product) => product.state === "ACTIVE") as Product[];
   const creditors = creditorsQuery.data?.data ?? [];
   const [filter, setFilter] = useState<Filter>("ALL");
@@ -61,7 +59,6 @@ export default function CreditorsPage() {
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("CASH");
   const [paymentReference, setPaymentReference] = useState("");
-  const [branchId, setBranchId] = useState("");
   const [dueDate, setDueDate] = useState("");
 
   const currency = businessQuery.data?.data.currency || "NGN";
@@ -80,7 +77,7 @@ export default function CreditorsPage() {
     accounts: summary.accounts + (creditor.outstandingBalance > 0 ? 1 : 0),
   }), { balance: 0, overdue: 0, accounts: 0 });
   const usedProducts = new Set(lines.map((line) => line.productId).filter(Boolean));
-  const selectedBranchId = branchId || branches.find((branch) => branch.isDefault)?.id || branches[0]?.id || "";
+  const selectedBranchId = branchId;
   const payableSales = selectedCreditor?.sales.filter((sale) => saleBalance(sale) > 0) ?? [];
 
   useEffect(() => {
@@ -227,7 +224,6 @@ export default function CreditorsPage() {
         <section className="rounded-[14px] border border-line bg-white p-4 shadow-[0_1px_2px_rgba(23,39,32,.04)]">
           <div className="mb-4"><h3 className="m-0 text-base font-semibold text-[#26372d]">Record goods taken on credit</h3><p className="mb-0 mt-1 text-sm text-muted">The sale and amount owed are recorded when goods leave the shop.</p></div>
           <form className="grid gap-3" onSubmit={(event) => void submitCreditSale(event)}>
-            <label className={labelClass}>Shop branch<select className={fieldClass} value={selectedBranchId} onChange={(event) => setBranchId(event.target.value)} required><option value="">Select branch</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
             <label className={labelClass}>Work or agreement reference <span className="font-normal text-muted">(optional)</span><input className={fieldClass} name="creditReference" maxLength={100} placeholder="Project or work name" /></label>
             <label className={labelClass}>Payment due date<input className={fieldClass} name="dueAt" type="date" min={new Date().toISOString().slice(0, 10)} required value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>
             <div className="grid gap-3"><div className="flex items-center justify-between gap-2"><div><strong className="text-sm font-medium text-[#35453b]">Goods to issue</strong><p className="mb-0 mt-1 text-xs text-muted">Add one item or make a group with several items.</p></div><button type="button" className={secondaryClass} onClick={() => setLines((current) => [...current, { productId: "", quantity: "1", unitPrice: "" }])}><AdminUiIcon name="plus" size={15} />Add item</button></div>

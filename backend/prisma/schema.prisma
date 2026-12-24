@@ -116,6 +116,31 @@ enum PaymentMethod {
   OTHER
 }
 
+enum PrintJobStatus {
+  QUEUED
+  SUBMITTED
+  COMPLETED
+  FAILED
+  CANCELLED
+  UNKNOWN
+}
+
+enum PrintJobType {
+  SALE_RECEIPT
+  REPRINT
+  TEST_RECEIPT
+}
+
+enum PrintStationStatus {
+  PENDING
+  ACTIVE
+  DISABLED
+}
+
+enum PrinterConnectionType {
+  WINDOWS_SHARED
+}
+
 enum ReservationStatus {
   ACTIVE
   RELEASED
@@ -193,47 +218,54 @@ enum InstallmentStatus {
 }
 
 model Business {
-  id                    String                 @id @default(cuid())
-  name                  String
-  storeSlug             String                 @unique @db.VarChar(80)
-  currency              String                 @default("NGN") @db.VarChar(3)
-  timezone              String                 @default("Africa/Lagos")
-  onlineDeliveryEnabled Boolean                @default(true)
-  onlineDeliveryFee     Decimal                @default(4500) @db.Decimal(14, 2)
-  payOnPickupEnabled    Boolean                @default(false)
-  createdAt             DateTime               @default(now())
-  updatedAt             DateTime               @updatedAt
-  users                 User[]
-  branches              Branch[]
-  products              Product[]
-  productReviews        ProductReview[]
-  categories            Category[]
-  mediaAssets           MediaAsset[]
-  suppliers             Supplier[]
-  customers             Customer[]
-  customerAccounts      CustomerAccount[]
-  purchaseOrders        PurchaseOrder[]
-  supplierInvoices      SupplierInvoice[]
-  payments              Payment[]
-  sales                 Sale[]
-  expenses              Expense[]
-  cashShifts            CashShift[]
-  accounts              Account[]
-  journalEntries        JournalEntry[]
-  auditLogs             AuditLog[]
-  notifications         Notification[]
-  reservations          StockReservation[]
-  onlineOrders          OnlineOrder[]
-  stockTransfers        StockTransfer[]
-  stockCounts           StockCount[]
-  productMerges         ProductMerge[]
-  supplierReturns       SupplierReturn[]
-  settlements           GatewaySettlement[]
-  installmentAgreements InstallmentAgreement[]
-  installmentPayments   InstallmentPayment[]
-  installmentRefunds    InstallmentRefund[]
-  customerWishlistItems CustomerWishlistItem[]
-  newsletterSubscribers NewsletterSubscriber[]
+  id                       String                 @id @default(cuid())
+  name                     String
+  storeSlug                String                 @unique @db.VarChar(80)
+  currency                 String                 @default("NGN") @db.VarChar(3)
+  timezone                 String                 @default("Africa/Lagos")
+  onlineDeliveryEnabled    Boolean                @default(true)
+  onlineDeliveryFee        Decimal                @default(4500) @db.Decimal(14, 2)
+  payOnPickupEnabled       Boolean                @default(false)
+  receiptPrintingEnabled   Boolean                @default(true)
+  automaticReceiptPrinting Boolean                @default(true)
+  receiptPrinterName       String?                @db.VarChar(180)
+  receiptFooter            String?                @db.VarChar(500)
+  createdAt                DateTime               @default(now())
+  updatedAt                DateTime               @updatedAt
+  users                    User[]
+  branches                 Branch[]
+  products                 Product[]
+  productReviews           ProductReview[]
+  categories               Category[]
+  mediaAssets              MediaAsset[]
+  suppliers                Supplier[]
+  customers                Customer[]
+  customerAccounts         CustomerAccount[]
+  purchaseOrders           PurchaseOrder[]
+  supplierInvoices         SupplierInvoice[]
+  payments                 Payment[]
+  sales                    Sale[]
+  expenses                 Expense[]
+  cashShifts               CashShift[]
+  accounts                 Account[]
+  journalEntries           JournalEntry[]
+  auditLogs                AuditLog[]
+  notifications            Notification[]
+  reservations             StockReservation[]
+  onlineOrders             OnlineOrder[]
+  stockTransfers           StockTransfer[]
+  stockCounts              StockCount[]
+  productMerges            ProductMerge[]
+  supplierReturns          SupplierReturn[]
+  settlements              GatewaySettlement[]
+  installmentAgreements    InstallmentAgreement[]
+  printJobs                PrintJob[]
+  printers                 Printer[]
+  printStations            PrintStation[]
+  installmentPayments      InstallmentPayment[]
+  installmentRefunds       InstallmentRefund[]
+  customerWishlistItems    CustomerWishlistItem[]
+  newsletterSubscribers    NewsletterSubscriber[]
 }
 
 model Branch {
@@ -261,9 +293,26 @@ model Branch {
   expenses              Expense[]
   reservations          StockReservation[]
   installmentAgreements InstallmentAgreement[]
+  printJobs             PrintJob[]
+  printers              Printer[]
+  printStations         PrintStation[]
+  printSettings         BranchPrintSettings?
+  journalEntries        JournalEntry[]
 
   @@unique([businessId, name])
   @@index([businessId])
+}
+
+model BranchPrintSettings {
+  id                       String   @id @default(cuid())
+  branchId                 String   @unique
+  receiptPrintingEnabled   Boolean  @default(true)
+  automaticReceiptPrinting Boolean  @default(true)
+  receiptPrinterName       String?  @db.VarChar(180)
+  receiptFooter            String?  @db.VarChar(500)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+  branch                   Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
 }
 
 model User {
@@ -288,6 +337,8 @@ model User {
   approvedPurchaseOrders       PurchaseOrder[]        @relation("PurchaseApprover")
   goodsReceipts                GoodsReceipt[]
   sales                        Sale[]
+  printJobs                    PrintJob[]
+  registeredPrintStations      PrintStation[]
   saleReturns                  SaleReturn[]
   stockTransfersCreated        StockTransfer[]        @relation("TransferCreator")
   stockTransfersApproved       StockTransfer[]        @relation("TransferApprover")
@@ -745,9 +796,9 @@ model CustomerWishlistItem {
   productId  String
   createdAt  DateTime @default(now())
 
-  business   Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
-  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   @@unique([customerId, productId])
   @@index([businessId, customerId])
@@ -763,7 +814,7 @@ model NewsletterSubscriber {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  business       Business  @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
 
   @@unique([businessId, email])
   @@index([businessId, status])
@@ -932,6 +983,7 @@ model Sale {
   refunds         Refund[]
   cashShiftId     String?
   cashShift       CashShift?              @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
+  printJobs       PrintJob[]
 
   @@unique([businessId, number])
   @@unique([businessId, idempotencyKey])
@@ -959,6 +1011,86 @@ model SaleLine {
 
   @@index([saleId])
   @@index([productId])
+}
+
+model PrintJob {
+  id             String         @id @default(uuid())
+  businessId     String
+  branchId       String
+  saleId         String?
+  cashierId      String
+  printerId      String?
+  stationId      String?
+  deviceId       String         @db.VarChar(120)
+  printerName    String         @db.VarChar(180)
+  jobType        PrintJobType
+  status         PrintJobStatus @default(QUEUED)
+  attemptCount   Int            @default(0)
+  errorMessage   String?        @db.VarChar(1000)
+  reprintReason  String?        @db.VarChar(500)
+  idempotencyKey String?        @db.VarChar(120)
+  requestedAt    DateTime       @default(now())
+  submittedAt    DateTime?
+  completedAt    DateTime?
+  business       Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  branch         Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  sale           Sale?          @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  cashier        User           @relation(fields: [cashierId], references: [id], onDelete: Restrict)
+  printer        Printer?       @relation(fields: [printerId], references: [id], onDelete: Restrict)
+  station        PrintStation?  @relation(fields: [stationId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, idempotencyKey])
+  @@index([businessId, branchId, requestedAt])
+  @@index([saleId, requestedAt])
+  @@index([status, requestedAt])
+  @@index([deviceId])
+  @@index([stationId, requestedAt])
+}
+
+model Printer {
+  id             String                @id @default(uuid())
+  businessId     String
+  branchId       String
+  name           String                @db.VarChar(180)
+  connectionType PrinterConnectionType @default(WINDOWS_SHARED)
+  sharedPath     String?               @db.VarChar(240)
+  paperWidth     Int                   @default(58)
+  isActive       Boolean               @default(true)
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  business       Business              @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  branch         Branch                @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  stations       PrintStation[]
+  printJobs      PrintJob[]
+
+  @@unique([businessId, branchId, name])
+  @@index([businessId, branchId, isActive])
+}
+
+model PrintStation {
+  id               String             @id @default(uuid())
+  businessId       String
+  branchId         String
+  printerId        String
+  registeredById   String
+  deviceId         String             @db.VarChar(120)
+  name             String             @db.VarChar(120)
+  credentialHash   String             @unique @db.VarChar(64)
+  status           PrintStationStatus @default(PENDING)
+  lastSeenAt       DateTime?
+  lastQzConnected  Boolean            @default(false)
+  lastPrinterFound Boolean            @default(false)
+  registeredAt     DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  business         Business           @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  branch           Branch             @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  printer          Printer            @relation(fields: [printerId], references: [id], onDelete: Restrict)
+  registeredBy     User               @relation(fields: [registeredById], references: [id], onDelete: Restrict)
+  printJobs        PrintJob[]
+
+  @@unique([businessId, deviceId])
+  @@index([businessId, branchId, status])
+  @@index([lastSeenAt])
 }
 
 model Payment {
@@ -1126,21 +1258,21 @@ model PaymentProviderEvent {
 }
 
 model SaleReturn {
-  id        String           @id @default(cuid())
-  saleId    String
-  userId    String?
-  customerId String?
-  status    SaleReturnStatus @default(COMPLETED)
+  id             String           @id @default(cuid())
+  saleId         String
+  userId         String?
+  customerId     String?
+  status         SaleReturnStatus @default(COMPLETED)
   resolutionNote String?
-  reference String           @unique @db.VarChar(50)
-  reason    String
-  total     Decimal          @db.Decimal(14, 2)
-  createdAt DateTime         @default(now())
-  sale      Sale             @relation(fields: [saleId], references: [id], onDelete: Restrict)
-  user      User?            @relation(fields: [userId], references: [id], onDelete: Restrict)
-  customer  Customer?        @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  lines     SaleReturnLine[]
-  refunds   Refund[]
+  reference      String           @unique @db.VarChar(50)
+  reason         String
+  total          Decimal          @db.Decimal(14, 2)
+  createdAt      DateTime         @default(now())
+  sale           Sale             @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  user           User?            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  customer       Customer?        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  lines          SaleReturnLine[]
+  refunds        Refund[]
 
   @@index([saleId, createdAt])
   @@index([customerId, createdAt])
@@ -1338,6 +1470,7 @@ model Account {
 model JournalEntry {
   id              String        @id @default(cuid())
   businessId      String
+  branchId        String?
   createdById     String
   reference       String        @db.VarChar(50)
   sourceType      String?       @db.VarChar(40)
@@ -1349,11 +1482,13 @@ model JournalEntry {
   reversedEntryId String?       @unique
   createdAt       DateTime      @default(now())
   business        Business      @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  branch          Branch?       @relation(fields: [branchId], references: [id], onDelete: Restrict)
   createdBy       User          @relation("JournalCreator", fields: [createdById], references: [id], onDelete: Restrict)
   lines           JournalLine[]
 
   @@unique([businessId, reference])
   @@index([businessId, postingDate, status])
+  @@index([branchId, postingDate, status])
   @@index([sourceType, sourceId])
 }
 
