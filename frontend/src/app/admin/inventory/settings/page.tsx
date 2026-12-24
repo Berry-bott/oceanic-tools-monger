@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, Fragment } from "react";
+import { useEffect, useState, Fragment } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { ProductSearchableSelect } from "@/components/ui/product-searchable-select";
