@@ -518,7 +518,7 @@ productsRouter.post("/import/commit", requireStaffAccess("SENIOR_STAFF"), async 
       if (row.duplicateOverrideReason) await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "PRODUCT_DUPLICATE_OVERRIDE", entityType: "Product", entityId: product.id, after: { normalizedName: product.normalizedName }, reason: row.duplicateOverrideReason });
       createdProducts.push(product);
     }
-    if (openingValue > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId, userId: auth.userId, sourceType: "OPENING_STOCK_IMPORT", sourceId: `IMPORT-${Date.now()}`, description: "Imported opening stock balances", lines: [{ code: "1200", debit: openingValue }, { code: "3000", credit: openingValue }] });
+    if (openingValue > 0) await postLedgerEntry(transaction, { businessId: auth.businessId, branchId: branch.id, userId: auth.userId, sourceType: "OPENING_STOCK_IMPORT", sourceId: `IMPORT-${Date.now()}`, description: "Imported opening stock balances", lines: [{ code: "1200", debit: openingValue }, { code: "3000", credit: openingValue }] });
     await writeAudit(transaction, { businessId: auth.businessId, userId: auth.userId, action: "PRODUCT_IMPORT_COMMITTED", entityType: "ProductImport", entityId: `IMPORT-${Date.now()}`, after: { productCount: createdProducts.length, openingValue } });
     return { products: createdProducts, openingValue };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });

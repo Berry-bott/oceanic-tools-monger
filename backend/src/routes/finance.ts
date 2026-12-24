@@ -47,6 +47,7 @@ paymentsRouter.post("/settlements", requireRoles("OWNER", "STAFF"), async (reque
   for (const payment of payments) {
     const branchIds = [...new Set([payment.onlineOrder?.branchId, ...payment.saleAllocations.map((allocation) => allocation.sale.branchId)].filter((id): id is string => Boolean(id)))];
     if (branchIds.length !== 1) throw new ApiError(400, "Every settled payment must belong to one shop.", "SETTLEMENT_BRANCH_UNAVAILABLE", { paymentReference: payment.providerReference });
+    if (!payment.providerReference) throw new ApiError(404, "A settlement payment is missing its provider reference.", "SETTLEMENT_PAYMENT_NOT_FOUND");
     paymentBranches.set(payment.providerReference, branchIds[0]);
   }
   for (const line of parsed.data.lines) {
